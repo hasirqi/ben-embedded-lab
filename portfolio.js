@@ -51,6 +51,73 @@ const domains=["www.planttext.com","plantuml.com","mermaid.live","www.drawio.com
 domains.push(...["chatgpt.com","notebooklm.google.com","www.deepl.com/en/write","learn.microsoft.com/en-us/power-query/combine-files-overview","www.libreoffice.org/discover/calc/","pdfsam.org/pdfsam-basic","tools.pdf24.org/en/ocr-pdf","youglish.com","www.merriam-webster.com/dictionary/align","www.irodori.jpf.go.jp","www.gavo.t.u-tokyo.ac.jp/ojad","tenki.jp","transit.yahoo.co.jp","kakaku.com"])
 let pins=new Set(),cat=0,query='',byte=128
 try{pins=new Set(JSON.parse(localStorage.benPins||'[]'))}catch{}
+let activeTool=0
+const drafts=[]
+function bench(box){
+const ui=document.createElement('div'),byteBox=box.querySelector('.byte')
+byteBox.before(ui)
+ui.innerHTML=`<style>
+#bench .miniNav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}#bench .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px}
+#bench label{display:grid;align-content:end;gap:7px;font-size:14px;color:#c0d5e5}
+#bench output{display:block;white-space:pre-line;line-height:1.8;overflow-wrap:anywhere}
+#bench .answer{background:#061521;padding:14px;border-left:3px solid var(--a);margin:18px 0}
+#bench .answer.bad{color:#ffbb82;border-color:currentColor}
+#bench .strip{height:32px;position:relative;background:#26394b;margin:14px 0;border-radius:4px;overflow:hidden}
+#bench .strip i{position:absolute;top:0;bottom:0}
+#bench button:focus-visible{outline:2px solid white}
+</style><small>BEN / MINI LAB</small><div class="miniNav"></div>`
+ui.id='bench'
+const nav=ui.querySelector('.miniNav'),panes=[],buttons=[]
+function add(title,pane){
+let j=panes.length,b=document.createElement('button')
+b.textContent=tr(title);b.onclick=()=>select(j);nav.append(b);buttons.push(b);ui.append(pane);panes.push(pane)}
+function select(j){activeTool=j;panes.forEach((p,i)=>{p.hidden=i!==j;buttons[i].setAttribute('aria-pressed',i===j)})}
+add('位运算|ビット演算|Bits',byteBox)
+const check=(ok,msg)=>{if(!ok)throw Error(tr(msg))},fmt=x=>Number(x.toFixed(4)),hex=n=>'0x'+n.toString(16).toUpperCase().padStart(2,'0')
+function panel(title,hint,fields,calc){
+let id=panes.length,p=document.createElement('div');p.className='byte'
+p.innerHTML='<small>0'+(id+1)+' / LOCAL</small><h3>'+tr(title)+'</h3><p>'+tr(hint)+'</p><div class="fields"></div><div class="plot"></div><output class="answer"></output><button>'+tr('恢复示例|例に戻す|Reset example')+'</button>'
+let out=p.querySelector('output'),plot=p.querySelector('.plot')
+let inputs=fields.map(([label,value,type],i)=>{
+let l=document.createElement('label'),x=document.createElement('input');l.textContent=tr(label);x.type=type||'number';if(!type)x.step='any'
+x.autocomplete='off';x.value=drafts[id]?.[i]??value;l.append(x);p.querySelector('.fields').append(l);return x})
+function update(){
+drafts[id]=inputs.map(x=>x.value);plot.replaceChildren();out.classList.remove('bad')
+try{out.textContent=calc(inputs.map(x=>{if(x.type!=='number')return x.value.trim()
+check(x.value!==''&&Number.isFinite(+x.value)&&Math.abs(+x.value)<=1e9,'请检查数值，绝对值不超过 10⁹。|数値を確認してください。絶対値は 10⁹ 以下です。|Enter numbers with magnitude up to 10⁹.');return +x.value}),plot)}
+catch(e){out.textContent=e.message;out.classList.add('bad')}}
+p.oninput=update;p.querySelector('button').onclick=()=>{inputs.forEach((x,i)=>x.value=fields[i][1]);update()};update();add(title,p)}
+function bytes(s){
+let a=s.split(/[\s,，]+/)
+check(a.every(x=>/^(0x)?[a-f\d]{2}$/i.test(x)),'每字节两位十六进制，用空格分隔。|16進数を2桁ずつ空白で区切ります。|Separate two-digit hex bytes with spaces.')
+return a.map(x=>parseInt(x,16))}
+panel('LIN 帧校验|LIN フレーム検算|LIN frame check','输入帧 ID 和数据，不含 PID 或校验字节。普通帧按配置选用校验模式。|ID とデータのみ入力。通常フレームは設定に合う方式を参照。|Enter ID and payload only. For normal frames use the checksum mode in your configuration.',[['ID · HEX (00–3D)','12','text'],['数据 · HEX|データ · HEX|Payload · HEX','01 02 03 04','text']],([s,d])=>{
+check(/^(0x)?[\da-f]{1,2}$/i.test(s)&&parseInt(s,16)<62,'ID 应为 00–3D，3E 和 3F 保留。|ID は 00–3D。3E と 3F は予約済み。|Use 00–3D. 3E and 3F are reserved.')
+let n=parseInt(s,16),a=bytes(d),b=i=>(n>>i)&1,p0=b(0)^b(1)^b(2)^b(4),p1=1^b(1)^b(3)^b(4)^b(5),pid=n|(p0<<6)|(p1<<7)
+check(n<60?a.length<=8:a.length===8,'普通帧 1–8 字节，诊断帧 8 字节。|通常は1～8バイト、診断は8バイト。|Use 1–8 bytes, exactly 8 for diagnostics.')
+const sum=start=>hex(255-a.reduce((m,x)=>m+x>255?m+x-255:m+x,start))
+return 'PID '+hex(pid)+'   ·   P0 = '+p0+'   P1 = '+p1+'\nClassic '+sum(0)+(n<60?'   ·   Enhanced '+sum(pid):'   ·   '+tr('诊断帧仅用经典校验|診断は Classic のみ|Diagnostics: Classic only'))})
+panel('字节序|バイト順|Byte order','粘贴连续的 2 或 4 个字节，比较大小端和补码。有符号值也会套用比例和偏移。|連続する2または4バイトを入力。符号付きは2の補数。物理値は生値×係数＋オフセット。|Enter 2 or 4 consecutive bytes. Compare unsigned and signed two’s complement. Scaled = raw × factor + offset.',[['HEX','FE FF','text'],['比例|係数|Factor',0.1],['偏移|オフセット|Offset',0]],([d,k,o])=>{
+let a=bytes(d);check([2,4].includes(a.length),'请输入 2 或 4 个字节。|2 または 4 バイトを入力。|Enter 2 or 4 bytes.')
+return [a.slice().reverse(),a].map((v,i)=>{let u=v.reduce((n,x)=>n*256+x,0),m=256**a.length,s=u>=m/2?u-m:u
+return (i?'Big':'Little')+' Endian   ·   U'+8*a.length+' '+u+' → '+fmt(u*k+o)+'   ·   S'+8*a.length+' '+s+' → '+fmt(s*k+o)}).join('\n')})
+panel('PWM / ADC','假设周期起点导通，橙色为采样区间，青色为扣除两侧余量后的 ON 窗口。仅作时序估算。|周期先頭で ON。橙は取得区間、青緑は両端の余裕を除く ON 窓。概算用。|Leading-edge PWM. Orange shows acquisition, teal the ON window after both margins. Timing estimate only.',[['PWM · Hz',2000],['Duty · %',40],['单侧余量 µs|片側余裕 µs|Margin per edge µs',20],['采样起点 µs|取得開始 µs|Start µs',90],['采样时长 µs|取得時間 µs|Duration µs',30]],([f,d,m,t,w],plot)=>{
+check(f>=0.001&&f<=1e6&&d>=0&&d<=100&&m>=0&&t>=0&&w>0,'检查频率 (0.001–1000000 Hz)、占空比及时间。|周波数 0.001～1000000 Hz、Duty 0～100%、時間を確認。|Check frequency (0.001–1000000 Hz), duty (0–100%) and times.')
+let T=1e6/f,end=T*d/100,r=end-m,ok=t>=m&&t+w<=r+1e-10&&r>m
+plot.innerHTML='<div class="strip"><i style="background:#32607a;width:'+d+'%"></i><i style="background:#43d9ca;left:'+Math.min(100,100*m/T)+'%;width:'+100*Math.max(0,r-m)/T+'%"></i><i style="background:#ffac54;top:35%;left:'+Math.min(100,100*t/T)+'%;width:'+Math.min(100,100*w/T)+'%"></i></div>'
+return 'T = '+fmt(T)+' µs   ·   ON = '+fmt(end)+' µs\n'+(r>m?fmt(m)+' – '+fmt(r)+' µs':tr('无可用窗口|有効窓なし|No window'))+'   ·   ADC '+fmt(t)+' – '+fmt(t+w)+' µs\n'+tr(ok?'采样完整落在窗口内|窓内に収まります|Inside window':'采样超出窗口|窓から外れます|Outside window')})
+panel('日元比价|価格比較|Price check','输入含税价。积分按 1 点抵 1 日元且全部用掉估算。|税込価格を入力。獲得ポイントは1点1円で全額利用と仮定。|Use tax-inclusive prices. Assumes every earned point is redeemed at ¥1.', ['A','B'].flatMap((shop,i)=>['含税价 ¥|税込 ¥|Price ¥','运费 ¥|送料 ¥|Shipping ¥','优惠券 ¥|クーポン ¥|Coupon ¥','获赠积分|獲得ポイント|Points earned'].map((s,j)=>[s.split('|').map(x=>shop+' · '+x).join('|'),[[24980,0,0,250],[25800,500,500,1800]][i][j]])),a=>{
+check(a.every(x=>Number.isInteger(x)&&x>=0)&&a[2]<=a[0]&&a[6]<=a[4],'请输入非负整数，优惠券不超过商品价。|0以上の整数で入力。割引は商品価格まで。|Use whole nonnegative amounts. Coupons cannot exceed the price.')
+let x=a[0]+a[1]-a[2],y=a[4]+a[5]-a[6],yen=v=>'¥'+v.toLocaleString('en-US')
+function compare(u,v){return '   A '+yen(u)+' / B '+yen(v)+'   ·   '+(u===v?tr('相同|同額|Equal'):(u<v?'A':'B')+tr(' 少 | が安い | saves ')+yen(Math.abs(u-v)))}
+return tr('实付|支払額|Checkout')+compare(x,y)+'\n'+tr('折算后|実質額|After points')+compare(x-a[3],y-a[7])})
+panel('出门倒推|出発時刻|Leave by','按目的地当地时间倒推，路程另加停车和步行时间。|現地時刻で逆算。移動のほか駐車・徒歩も加算。|Work backward in local time. Allow separately for parking and walking.',[['约定时间|予定時刻|Appointment','09:00','time'],['路程 min|移動 min|Travel min',65],['停车与步行 min|駐車と徒歩 min|Park & walk min',15],['提前到达 min|余裕 min|Buffer min',10],['出门准备 min|支度 min|Get ready min',30]],([s,a,b,c,d])=>{
+check(s&&[a,b,c,d].every(x=>Number.isInteger(x)&&x>=0)&&a+b+c+d<1440,'请填写时间，合计需少于 24 小时且为非负整分钟。|時刻と0以上の整数分を入力。合計24時間未満。|Enter a time and nonnegative whole minutes totaling less than a day.')
+let [h,m]=s.split(':').map(Number),leave=h*60+m-a-b-c
+function clock(n){return (n<0?tr('前一天 |前日 |Previous day '):'')+[Math.floor((n+1440)%1440/60),(n+1440)%60].map(x=>String(x).padStart(2,'0')).join(':')}
+return tr('开始准备 |支度開始 |Get ready ')+clock(leave-d)+'\n'+tr('最晚出门 |出発期限 |Leave by ')+clock(leave)+'\n'+tr('预计到达 |到着予定 |Arrive ')+clock(leave+a+b)})
+select(activeTool)
+}
 function toolbox(){
 const box=el('toolbox'), groups=['全部|すべて|All','画图与时序|図と波形|Diagrams','读代码|コード解析|Code','总线与抓包|通信解析|Traces','版本与差异|差分管理|Changes','AI 效率|AI 活用|AI','Excel 与表格|Excel と表計算|Excel','PDF|PDF|PDF','英语|英語|English','日语|日本語|Japanese','日本生活|暮らし|Daily life','★ 常用|★ お気に入り|★ Pinned']
 box.insertAdjacentHTML('beforeend',`<style>
@@ -66,7 +133,7 @@ box.insertAdjacentHTML('beforeend',`<style>
 #toolbox output{color:var(--a);font:16px monospace}
 </style><div class="byte"><small>UINT8 / BIT MASK</small><h3>${tr('点击翻转每一位|クリックでビット反転|Click to toggle bits')}</h3><div class="bits"></div><output></output></div>
 <p>${tr('点星号把工具置顶，保存在当前浏览器。在线工具只用公开示例，项目资料留在本地。|星で先頭に固定し、このブラウザに保存。オンラインでは公開例のみを使い、案件資料はローカルで扱います。|Star a tool to pin it in this browser. Use public examples online and keep project data local.')}</p>
-<input type="search" aria-label="Tool search" placeholder="${tr('搜索工具或用途|ツール名・用途で検索|Search tools or tasks')} · PWM, Excel, OCR"><div class="bar"></div><div class="rack"></div><p class="empty"></p>`)
+<input type="search" aria-label="Tool search" placeholder="${tr('搜索下方 26 款外部工具|下の外部ツール26件を検索|Search 26 external tools below')} · PWM, Excel, OCR"><div class="bar"></div><div class="rack"></div><p class="empty"></p>`)
 const get=s=>box.querySelector(s)
 function bits(){
 get('output').textContent='0x'+byte.toString(16).toUpperCase().padStart(2,'0')+' = '+byte+'   ·   (x & 0x80) == 0x80 → '+!!(byte&128)
@@ -86,7 +153,7 @@ a.hidden=!(cat===0||cat===g||cat===groups.length-1&&p)||!(n+' '+d+' '+steps[i]+'
 get('.bar').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',cat===i))
 get('.empty').textContent=count?'':tr('没有匹配项，试试全部或清空搜索。|該当なし。すべてを選ぶか検索をクリアしてください。|No matches. Try All or clear the search.') }
 groups.forEach((s,i)=>{let b=document.createElement('button');b.textContent=tr(s);b.onclick=()=>{cat=i;filter()};get('.bar').append(b)})
-input.oninput=()=>{query=input.value;filter()};filter()
+input.oninput=()=>{query=input.value;filter()};filter();bench(box)
 }
 function build(){
 const expanded=[...root.querySelectorAll('details[open]')].map(x=>x.id)
