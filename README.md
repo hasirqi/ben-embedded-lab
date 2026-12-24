@@ -14,4 +14,4 @@ Press / to search. Stage checks are illustrative, based on [VDA QMC PAM 4.0](htt
 
 ## Portfolio
 
-Career, selected cases, technical map and hobbies are in portfolio.js and portfolio.css. The AI journal has a local summary. The separate ChatGPT Site is loaded only on request and requires its own access. No review records are uploaded.
+Career, selected cases, technical map and hobbies are in portfolio.js and portfolio.css. The [AI journal](https://hasirqi.github.io/ben-embedded-lab/#panorama) is native to this site. The historical aggregate is fixed. Public weekly notes live in ai-weeks.json. Newest first, one entry per period. Use ISO start/date, a list of account numbers (1–10), and zh, ja, en arrays with six plain strings each (title, question, work, evidence, reflection, next). No private chat transcripts, secrets, work materials or personal records. Local ideas are never sent to GitHub.\n
