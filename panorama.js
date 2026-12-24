@@ -45,6 +45,7 @@ part(4,'<p>'+T('精选公开记录，日期表示实际覆盖区间。未记录�
 part(5,'<small>2022.12 — 2026.10</small><h4>'+T('历史导入快照|履歴の集計時点|Archive snapshot')+'</h4><div class="pcards">'+[['1,952','唯一对话|会話|Unique conversations'],['27,712','有效消息|有効メッセージ|Messages'],['20','数据分片|分割ファイル|Data files']].map(([x,y])=>'<div><strong>'+x+'</strong>'+T(y)+'</div>').join('')+'</div><p>'+T('原站首次导入时的汇总，包含 540 个待人工复核的对话。分类由规则初筛，新增周志不计入历史总量。|初回集計で 540 件は要確認。分類は機械的な候補です。新しい週報は含みません。|The initial import flagged 540 conversations for review. Topic labels are provisional. Later notes do not increase these counts.')+'</p><div class="chartpair"><div>'+bars([76,965,598,85,228],[2022,2023,2024,2025,2026])+'</div><div>'+bars([481,222,205,167,161,142,73,47,454],topics)+'</div></div><h4>'+T('十个长期账户|十の長期記録|Ten long-term records')+'</h4>'+accounts.map(([h,p,q,r],i)=>'<details id="acct'+(i+1)+'"><summary>'+T(h)+'</summary>'+line('基线|出発点|Baseline',p)+line('变化|変化|Change',q)+line('待探索|未解決|Open question',r)+(weeks.find(w=>w.accounts.includes(i+1))?'<p><b>'+T('最近证据|直近の根拠|Latest evidence')+'</b>　'+esc(weeks.find(w=>w.accounts.includes(i+1))[lang()][3])+'</p>':'')+'<div class="tags">'+weeks.filter(w=>w.accounts.includes(i+1)).map(weekLink).join('')+'</div></details>').join(''))+
 part(6,cards(roles))+
 part(7,'<label for="wish">'+T('如果尝试的成本更低，我会认真对待哪个愿望？|挑戦の負担が減ったら、どんな願いに向き合うか。|If trying cost less, which wish would I take seriously?')+'</label><textarea maxlength="1000" id="wish" rows="3"></textarea><button id="saveWish">'+T('保存想法|保存|Save idea')+'</button> <span role="status" id="wishState">'+T('仅保存在当前浏览器，不会发布。|このブラウザー内のみ。非公開。|Only in this browser. Never published.')+'</span>')
+const keeper=document.createElement('div');keeper.id='portable';el('weekly').append(keeper);window.portableMenu?.()
 const wish=el('wish');wish.value=draft??read('benIdea','')
 el('saveWish').onclick=()=>{try{localStorage.setItem('benIdea',JSON.stringify(wish.value));el('wishState').textContent=T('已保存在本机|保存済み|Saved locally')}catch{el('wishState').textContent=T('浏览器未允许保存|保存不可|Storage unavailable')}}
 el('focusAI').onclick=()=>{const on=document.body.classList.toggle('reading');el('focusAI').setAttribute('aria-pressed',on);root.scrollIntoView()}
@@ -56,7 +57,7 @@ root.onclick=e=>{const a=e.target.closest('a');if(a?.hash&&a.hash===location.has
 window.addEventListener('hashchange',jump)
 async function loadWeeks(){
 try{
- const r=await fetch('./ai-weeks.json',{cache:'no-cache'});if(!r.ok)throw Error()
+ const r=window.offlineWeeks?{ok:true,json:()=>window.offlineWeeks}:await fetch('./ai-weeks.json',{cache:'no-cache'});if(!r.ok)throw Error()
  const rows=await r.json(),date=x=>/^\d{4}-\d\d-\d\d$/.test(x)
  if(!Array.isArray(rows))throw Error()
  weeks=rows.filter(w=>date(w?.date)&&date(w.start)&&Array.isArray(w.accounts)&&w.accounts.every(i=>Number.isInteger(i)&&i>0&&i<11)&&['zh','ja','en'].every(k=>Array.isArray(w[k])&&w[k].length===6&&w[k].every(x=>typeof x==='string'))&&(!w.counts||Array.isArray(w.counts)&&w.counts.length===4&&w.counts.every(Number.isInteger))).sort((a,b)=>b.date.localeCompare(a.date))

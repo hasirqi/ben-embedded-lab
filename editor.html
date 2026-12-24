@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ben · Journal editor</title>
+<style>body{max-width:800px;margin:40px auto;background:#081421;color:#e5f5ff;font:16px/1.7 system-ui;padding:0 18px}a,b{color:#51e6df}form,fieldset{border:1px solid #34546a;padding:20px;border-radius:10px;margin:20px 0}input,textarea,button,select{font:inherit;border:1px solid #43708c;background:#102538;border-radius:6px;color:inherit;padding:8px;box-sizing:border-box}input,textarea{display:block;width:100%;margin:6px 0 16px}button{cursor:pointer;background:#51e6df;color:#081421}button:disabled{opacity:.5}select{float:right}p{color:#adc3d3}</style>
+<select id="language" aria-label="Language"><option>中文</option><option>日本語</option><option>English</option></select>
+<a href="index.html#weekly">Ben / AI</a><h1>周志编辑器|週報エディター|Journal editor</h1>
+<p>仅在本机生成新版文件，不自动发布。请勿输入任何机密。在线使用时自动读取公开周志，离线时请选取最近的 ai-weeks.json。|この端末でファイルを作成します。自動公開しません。機密情報を入力しないでください。オフラインでは最新の ai-weeks.json を選びます。|Creates a local file only. Never include confidential details. Online the public journal loads automatically. Offline choose the latest ai-weeks.json.</p>
+<input type="file" accept=".json" id="source"><b id="state" role="status"></b>
+<form id="compose" autocomplete="off">
+<label>起始日期|開始日|From<input type="date" id="begin" required></label>
+<label>结束日期|終了日|To<input type="date" id="end" required></label>
+<label>长期账户编号（1–10，逗号分隔）|記録番号（1–10、カンマ区切り）|Account IDs (1–10, comma separated)<input required id="ids" value="8"></label>
+<div id="texts"></div>
+<p>请填完至少一种语言的六项。其他语言未填时沿用原文，不自动翻译。|少なくとも一言語で全項目を記入。未翻訳部分には原文を使います。|Complete all six fields in one language. Blank translations keep the original wording.</p>
+<button disabled id="download">生成 ai-weeks.json|ai-weeks.json を作成|Create ai-weeks.json</button></form>
+<p>发布前在 GitHub 核对最新版，避免覆盖新记录。仅上传新生成的 ai-weeks.json 到仓库根目录，提交到 main。不要上传私人备份。|最新版を確認し、生成した ai-weeks.json だけを main のルートに追加してください。非公開資料はアップロードしないでください。|Check for newer entries before publishing. Commit only the new ai-weeks.json to the root of main. Never upload a private archive.</p>
+<a href="https://github.com/hasirqi/ben-embedded-lab/upload/main" target="_blank" rel="noopener">GitHub · Upload files</a>
+<script>
+const get=id=>document.getElementById(id),langs=['zh','ja','en'],names=['中文','日本語','English'],fields=['标题|タイトル|Title','讨论问题|問い|Question','实践|実践|Work','证据|根拠|Evidence','反思|振り返り|Reflection','下一步|次の一歩|Next']
+let rows=[],lang=0,nodes=[],w=document.createTreeWalker(document.body,4)
+while(w.nextNode()){let x=w.currentNode;if(x.parentNode.tagName!=='SCRIPT'&&x.data.includes('|'))nodes.push([x,x.data.split('|')])}
+const msg=s=>get('state').textContent=s.split('|')[lang],labels=()=>{lang=get('language').selectedIndex;document.documentElement.lang=langs[lang];nodes.forEach(([x,a])=>x.data=a[lang]);document.querySelectorAll('fieldset span').forEach((x,i)=>x.textContent=fields[i%6].split('|')[lang]);if(rows.length)msg('记录数|件数|Entries'),get('state').textContent+=' · '+rows.length}
+get('texts').innerHTML=langs.map((l,i)=>'<fieldset><legend>'+names[i]+'</legend>'+fields.map((_,j)=>'<label><span></span><textarea maxlength="800" id="'+l+j+'"></textarea></label>').join('')+'</fieldset>').join('')
+get('language').onchange=labels;labels()
+function load(s){let a=JSON.parse(s);if(!Array.isArray(a)||!a.length||!a.every(x=>x.date&&x.start&&Array.isArray(x.accounts)&&langs.every(l=>Array.isArray(x[l])&&x[l].length===6)))throw Error();rows=a;get('download').disabled=false;labels()}
+function bad(){rows=[];get('download').disabled=true;msg('请选择有效周志|有効なファイルを選択|Select a valid journal file')}
+get('source').onchange=async e=>{try{load(await e.target.files[0].text())}catch{bad()}}
+if(location.protocol!=='file:')fetch('ai-weeks.json',{cache:'no-store'}).then(r=>r.text()).then(s=>{if(!get('source').files.length)load(s)}).catch(()=>{if(!get('source').files.length)bad()})
+get('compose').onsubmit=e=>{
+e.preventDefault()
+let start=get('begin').value,date=get('end').value,accounts=[...new Set(get('ids').value.split(/[,，]/).map(Number))]
+let a=langs.map(l=>fields.map((_,i)=>get(l+i).value.trim())),base=a.find(x=>x.every(Boolean))
+if(!rows.length||!base||date<start||rows.some(x=>x.date===date)||accounts.some(x=>!Number.isInteger(x)||x<1||x>10)){msg('检查日期、重复结束日、账户和必填内容|日付、重複、番号、必須項目を確認|Check dates, duplicate end date, IDs and fields');get('state').scrollIntoView();return}
+let entry={start,date,accounts};langs.forEach((l,i)=>entry[l]=a[i].map((x,j)=>x||base[j]))
+let link=document.createElement('a');link.download='ai-weeks.json';link.href=URL.createObjectURL(new Blob([JSON.stringify([entry,...rows].sort((x,y)=>y.date.localeCompare(x.date)),null,2)],{type:'application/json'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
+</script></html>
