@@ -119,30 +119,3 @@ const audit=`需求定义 · 抽取 R-01，对照系统分配，标出触发、�
 追踪 · 从 R-01 查所有验证措施和实际结果，再从失败日志反查需求与用例的版本。|追跡 · R-01 から全手段と結果を検索し、不合格ログから要求・試験仕様の版を逆引きする。
 汇总 · 核实未测范围、未关闭缺陷、复测结果和残余风险均已传达给发布决策者。|総括 · 未実施範囲、未解決不具合、再試験結果、残留リスクが出荷判断者に伝わったか確認する。
 HIL 截图缺时间基准。补交能复算的原始记录、通道定义和时钟误差。若测得 20 ms 且误差 ±1 ms，按最坏上限法仍不能确认达标。|HIL 画像に時間基準がない。再計算可能な記録、信号定義、時計誤差を添付する。20 ms ±1 ms なら上限評価では適合を断定できない。`.split('\n#\n').map(s=>s.split('\n').map(x=>x.split('|')))
-;(()=>{
-let n=-1,checks={}
-try{checks=JSON.parse(localStorage.sweChecks||'{}')}catch{}
-const $=id=>document.getElementById(id),L=(a,b)=>jp?b:a,titles=['需求分析|要求分析','架构设计|構造設計','详细设计与构建|詳細設計・構築','单元验证|単体検証','组件与集成验证|部品・統合検証','软件验证|ソフト検証'],panel=$('panel')
-function progress(){
-let sum=0,base=0
-audit.forEach((a,i)=>{for(let k=0;k<a.length-1;k++)sum+=+!!checks[i+'-b'+k];for(let k of [6,7])base+=+!!checks[i+'-'+k]})
-$('total').textContent=L('证据检查 ','証拠確認 ')+sum+'/33  ·  '+L('验收 ','受入 ')+base+'/12'
-if(n>=0)$('done').textContent=L('本阶段已核对 ','確認済み ')+Object.keys(checks).filter(k=>k.startsWith(n+'-')&&checks[k]).length+' / '+(audit[n].length+1)
-}
-function render(){
-let button=i=>'<button data-stage="'+i+'" aria-controls="panel" aria-expanded="'+(n===i)+'"><b>SWE.'+(i+1)+'</b>'+titles[i].split('|')[jp]+'</button>'
-$('vm').innerHTML='<svg viewBox="0 0 600 366" preserveAspectRatio="none" aria-hidden="true"><path d="M108 61L156 183L195 305L300 362L405 305L444 183L492 61" fill="none" stroke="#50dcca" stroke-width="3"/><path d="M108 61H492M156 183H444M195 305H405" stroke="#74b7d2" stroke-width="2" stroke-dasharray="5 5"/></svg>'+[0,1,2].map(i=>'<div class="level">'+button(i)+button(5-i)+'</div>').join('')
-panel.hidden=n<0
-if(n<0){progress();return}
-let s=data[n].map(x=>x[jp]),a=audit[n].map(x=>x[jp]),warn=a.pop(),box=(h,x,c='')=>'<div class="box '+c+'"><h3>'+h+'</h3>'+x+'</div>',check=(k,x,id='')=>'<label><input type="checkbox" data-key="'+n+'-'+k+'" '+(checks[n+'-'+k]?'checked':'')+'>'+id+'<span>'+x+'</span></label>'
-panel.innerHTML='<div class="panelhead"><h2>SWE.'+(n+1)+' · '+s[0]+'</h2><button data-stage="-1">'+L('收起详情','閉じる')+'</button></div><div class="pbar">'+titles.map((_,i)=>'<button data-stage="'+i+'" aria-pressed="'+(n===i)+'">SWE.'+(i+1)+'</button>').join('')+'</div><div class="flow">'+s.slice(8,11).map(x=>'<span>'+x+'</span>').join('→')+'</div><div class="grid2">'+box(L('输入','入力'),s[1])+box(L('输出','出力'),s[2])+box(L('成果物示例','成果物の例'),s[3])+box(L('评审重点','レビュー観点'),s[4]+'<br>'+s[5])+'</div>'+box(L('贯穿案例 · 加热保护（虚构）','共通例 · 加熱保護（架空）'),s[11])+'<div class="pbar"><b id="done"></b><button data-stage="'+(5-n)+'">'+L('对照 ','対応工程 ')+'SWE.'+(6-n)+'</button></div>'+box(L('基本实践 · 证据检查','基本プラクティス・証拠確認'),a.map((x,i)=>check('b'+i,x,'<strong>BP'+(i+1)+'</strong>')).join(''))+'<div class="grid2">'+box(L('项目验收建议','受入基準の例'),check(6,s[6])+check(7,s[7]))+box(L('退回补件示例','差戻しの例'),warn,'warn')+'</div><p>'+L('横线表示主要对应关系。SWE.5 也参照详细设计。检查项为实务示例，非官方评分表。成果物可合并，阈值按项目约定。勾选仅保存在当前浏览器。','横線は主な対応関係です。SWE.5 は詳細設計も参照します。項目は実務例であり、公式採点表ではありません。成果物は統合可能で、閾値はプロジェクトで決めます。チェックはこのブラウザー内のみ保存します。')+'</p><div class="pbar"><a class="ref" href="https://vda-qmc.de/wp-content/uploads/2023/12/Automotive-SPICE-PAM-v40.pdf#page='+[45,47,49,51,53,56][n]+'">VDA QMC · PAM 4.0 · SWE.'+(n+1)+'</a><button data-stage="-1">'+L('返回 V 模型','V モデルに戻る')+'</button></div>'
-progress()
-}
-function open(i){n=i;render();$(i<0?'map':'panel').scrollIntoView()}
-function route(){let m=location.hash.match(/^#SWE\.([1-6])$/);if(m)open(+m[1]-1);else if(location.hash==='#map')open(-1)}
-function click(e){let b=e.target.closest('[data-stage]');if(!b)return;let i=+b.dataset.stage;history.replaceState(null,'',i<0?'#map':'#SWE.'+(i+1));open(i)}
-$('vm').onclick=panel.onclick=click
-panel.onchange=e=>{checks[e.target.dataset.key]=e.target.checked;try{localStorage.sweChecks=JSON.stringify(checks)}catch{}progress()}
-$('lang').addEventListener('click',()=>{history.replaceState(null,'','?lang='+(jp?'ja':'zh')+location.hash);render()})
-window.addEventListener('hashchange',route);render();route()
-})()

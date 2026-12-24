@@ -1,12 +1,12 @@
 let jp=0,words=[],walker=document.createTreeWalker(document.body,4)
 while(walker.nextNode()){let n=walker.currentNode;if(n.data.includes('|'))words.push([n,n.data.split('|')])}
-words.forEach(([n,s])=>n.data=s[0])
-lang.onclick=()=>{jp=1-jp;document.documentElement.lang=jp?'ja':'zh';words.forEach(([n,s])=>n.data=s[jp]);lang.textContent=jp?'中文':'日本語';update()}
+words.forEach(([n,s],i)=>{s.push(homeEN[i]);n.data=s[0]})
+lang.onclick=()=>{jp=(jp+1)%3;document.documentElement.lang=['zh','ja','en'][jp];words.forEach(([n,s])=>n.data=s[jp]);lang.textContent=['日本語','English','中文'][jp];update()}
 function update(){
 let x=+d.value*3.6+20,y=+t.value*.72+20,z=y<x?27:97
 dv.value=d.value+'%';tv.value=t.value+' μs'
 wave.innerHTML='<path stroke="#294356" d="M20 27H380M20 97H380"/><path stroke="#51e6df" stroke-width="3" fill="none" d="M20 97V27H'+x+'V97H380V27"/><path stroke="#ffc879" stroke-dasharray="4" d="M'+y+' 5V110"/><circle fill="#ffc879" cx="'+y+'" cy="'+z+'" r="6"/><text y="129" x="16" fill="#abc">0</text><text y="129" x="324" fill="#abc">500 μs</text>'
-result.textContent=Math.min(+t.value,500-t.value,Math.abs(t.value-d.value*5))<=10?['靠近边沿，读数可能不稳定','エッジ付近・測定値に注意'][jp]:y<x?['采样点位于导通区','オン区間で測定'][jp]:['采样点位于关断区','オフ区間で測定'][jp]}
+result.textContent=Math.min(+t.value,500-t.value,Math.abs(t.value-d.value*5))<=10?['靠近边沿，读数可能不稳定','エッジ付近・測定値に注意','Near an edge · check settling'][jp]:y<x?['采样点位于导通区','オン区間で測定','Sample in the ON interval'][jp]:['采样点位于关断区','オフ区間で測定','Sample in the OFF interval'][jp]}
 d.oninput=t.oninput=update;reset.onclick=()=>{d.value=75;t.value=300;update()};update()
 function draw(){
 let c=car.getContext('2d'),w=car.width=car.clientWidth*2,h=car.height=car.clientHeight*2,k=Math.min(w/850,h/480)
@@ -47,4 +47,5 @@ line(seq(50,t=>body(10,t*2-1)),blue,1.6)
 line([body(578,1),body(622,1)],'#ff8276',4)
 }
 window.onresize=draw;draw()
-if(new URLSearchParams(location.search).get('lang')==='ja')lang.click()
+const initial=['zh','ja','en'].indexOf(new URLSearchParams(location.search).get('lang'))
+for(let i=0;i<initial;i++)lang.click()
