@@ -32,9 +32,62 @@ const chart=i=>'<svg class="study" aria-hidden="true" viewBox="0 0 300 88"><path
 '<path d="M6 64H20V22H100V64H155V22H235V64H294"/><path stroke="#ffbd76" stroke-dasharray="4" d="M120 4V84M255 4V84"/><g fill="#ffbd76"><circle cx="120" cy="64" r="5"/><circle cx="255" cy="64" r="5"/></g>',
 '<path d="M8 64H150V22H292"/><path stroke="#ffbd76" stroke-dasharray="4" d="M8 72H250V30H292"/><circle cx="150" cy="22" r="6" fill="#51e6df"/><circle cx="150" cy="72" r="6" stroke="#ffbd76"/>'][i]+'</svg>'
 const root=el('portfolio')
+const kit=[
+[1,'PlantText','把一段 if/else 写成 PlantUML 活动图，逐条核对返回路径。|if/else を PlantUML のアクティビティ図にして戻り経路を確認。|Sketch an if/else in PlantUML and check each return path.'],
+[1,'PlantUML','用本地渲染生成时序图，图源和设计文档一起提交。|シーケンス図をローカルで生成し、設計書と一緒に管理。|Render sequence diagrams locally and version the source with the design.'],
+[1,'Mermaid Live','画出状态迁移，检查故障恢复后回到哪个状态。|状態遷移図で異常復帰先を確認。|Map state transitions and check where recovery leads.'],
+[1,'draw.io','手动画模块边界，给每条接口标上数据方向。|モジュールの境界とデータの向きを明示。|Draw module boundaries and label interface directions.'],
+[1,'WaveDrom','把 PWM 边沿和 ADC 采样点放在同一条时间轴上。|PWM のエッジと ADC のサンプリング点を同じ時間軸に。|Align PWM edges and ADC samples on one timeline.'],
+[2,'Compiler Explorer','用小段 C 代码对比不同优化等级生成的汇编。|短い C コードで最適化レベル別のアセンブリを比較。|Compare assembly for a C snippet at different optimization levels.'],
+[2,'Cppcheck','静态检查 C/C++，从未初始化变量开始排查。|C/C++ の静的解析で未初期化変数を調査。|Check C/C++ for issues such as uninitialized variables.'],
+[3,'Wireshark','打开 PCAP，过滤目标报文，对照请求与响应的时间戳。|PCAP を絞り込み、要求と応答の時刻を比較。|Filter a PCAP and compare request and response timestamps.'],
+[3,'SavvyCAN','按 CAN ID 筛选记录，观察操作前后哪些字节发生变化。|CAN ID で絞り、操作前後のバイト変化を確認。|Filter by CAN ID and compare payload bytes before and after an event.'],
+[4,'WinMerge','比较两版生成目录，定位配置变化影响的文件。|生成フォルダーを比較し、設定変更の影響を確認。|Compare generated folders to see which files a setting changed.'],
+[4,'Git','用 git log -S 追溯一个宏在哪次提交中出现。|git log -S でマクロを導入したコミットを探す。|Use git log -S to trace when a macro appeared.'],
+[2,'Doxygen','配合 Graphviz 生成调用图，沿调用关系读陌生模块。|Graphviz と併用し、未知のモジュールを呼び出し関係から読む。|Generate call graphs with Graphviz to explore unfamiliar modules.']]
+const domains=["www.planttext.com","plantuml.com","mermaid.live","www.drawio.com","wavedrom.com","godbolt.org","cppcheck.sourceforge.io","www.wireshark.org","www.savvycan.com","winmerge.org","git-scm.com","www.doxygen.nl"]
+let pins=new Set(),cat=0,query='',byte=128
+try{pins=new Set(JSON.parse(localStorage.benPins||'[]'))}catch{}
+function toolbox(){
+const box=el('toolbox'), groups=['全部|すべて|All','画图与时序|図と波形|Diagrams','读代码|コード解析|Code','总线与抓包|通信解析|Traces','版本与差异|差分管理|Changes','★ 常用|★ お気に入り|★ Pinned']
+box.insertAdjacentHTML('beforeend',`<style>
+#toolbox .rack{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px}
+#toolbox article,#toolbox .byte{padding:20px;background:#0c1d2c;border:1px solid #284356;border-radius:12px}
+#toolbox article a{font:bold 19px Arial;color:var(--a)}
+#toolbox .bar{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+#toolbox button[aria-pressed=true]{background:var(--a);color:#061523}
+#toolbox input{width:100%;padding:13px;color:white;background:#07111d;border:1px solid #486174;border-radius:6px;font:inherit}
+#toolbox .bits{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;max-width:540px;margin:14px 0}
+#toolbox .bits button{padding:7px 0;font:bold 18px monospace}
+#toolbox .bits span{display:block;font:12px monospace;margin-bottom:6px}
+#toolbox output{color:var(--a);font:16px monospace}
+</style><div class="byte"><small>UINT8 / BIT MASK</small><h3>${tr('点击翻转每一位|クリックでビット反転|Click to toggle bits')}</h3><div class="bits"></div><output></output></div>
+<p>${tr('点星号把工具置顶，保存在当前浏览器。在线工具只用公开示例，项目资料留在本地。|星で先頭に固定し、このブラウザに保存。オンラインでは公開例のみを使い、案件資料はローカルで扱います。|Star a tool to pin it in this browser. Use public examples online and keep project data local.')}</p>
+<input type="search" aria-label="Tool search" placeholder="${tr('搜索工具或用途|ツール名・用途で検索|Search tools or tasks')} · PWM, CAN, UML"><div class="bar"></div><div class="rack"></div><p class="empty"></p>`)
+const get=s=>box.querySelector(s)
+function bits(){
+get('output').textContent='0x'+byte.toString(16).toUpperCase().padStart(2,'0')+' = '+byte+'   ·   (x & 0x80) == 0x80 → '+!!(byte&128)
+get('.bits').querySelectorAll('button').forEach((b,i)=>{let v=byte>>(7-i)&1;b.innerHTML='<span>B'+(7-i)+'</span>'+v;b.setAttribute('aria-pressed',!!v)})}
+for(let i=7;i>=0;i--){let b=document.createElement('button');b.onclick=()=>{byte^=1<<i;bits()};get('.bits').append(b)}bits()
+const input=get('input');input.value=query
+const cards=kit.map(([g,name,desc],i)=>{
+let a=document.createElement('article')
+a.innerHTML=`<small>0${g} / ${tr(groups[g])}</small><div class="row"><a target="_blank" rel="noopener noreferrer" href="https://${domains[i]}/">${name} ↗</a><button aria-label="${tr('常用|お気に入り|Pin')} ${name}"></button></div><p>${tr(desc)}</p>`
+get('.rack').append(a)
+a.querySelector('button').onclick=()=>{pins.has(name)?pins.delete(name):pins.add(name);try{localStorage.benPins=JSON.stringify([...pins])}catch{}filter()}
+return a})
+function filter(){
+let count=0
+cards.forEach((a,i)=>{let [g,n,d]=kit[i],p=pins.has(n),b=a.querySelector('button');b.textContent=p?'★':'☆';b.setAttribute('aria-pressed',p);a.style.order=p?-1:0
+a.hidden=!(cat===0||cat===g||cat===5&&p)||!(n+' '+d+' '+groups[g]).toLowerCase().includes(query.trim().toLowerCase());if(!a.hidden)count++})
+get('.bar').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',cat===i))
+get('.empty').textContent=count?'':tr('没有匹配项，试试全部或清空搜索。|該当なし。すべてを選ぶか検索をクリアしてください。|No matches. Try All or clear the search.') }
+groups.forEach((s,i)=>{let b=document.createElement('button');b.textContent=tr(s);b.onclick=()=>{cat=i;filter()};get('.bar').append(b)})
+input.oninput=()=>{query=input.value;filter()};filter()
+}
 function build(){
 const expanded=[...root.querySelectorAll('details[open]')].map(x=>x.id)
-root.innerHTML='<div class="jump">'+[['journey','职业旅程|歩み|Journey'],['work','工程案例|事例|Cases'],['results','成果|実績|Work'],['expertise','技术版图|技術分野|Skills'],['growth','成长与生活|学びと生活|Growth'],['ai','我与 AI|AI と私|AI journal'],['map','技术手册|技術資料|Handbook']].map(x=>link(...x)).join('')+'</div>'+
+root.innerHTML='<div class="jump">'+[['journey','职业旅程|歩み|Journey'],['work','工程案例|事例|Cases'],['results','成果|実績|Work'],['expertise','技术版图|技術分野|Skills'],['toolbox','工具箱|道具箱|Toolbox'],['growth','成长与生活|学びと生活|Growth'],['ai','我与 AI|AI と私|AI journal'],['map','技术手册|技術資料|Handbook']].map(x=>link(...x)).join('')+'</div>'+
 block('journey','BEN / ENGINEERING IN JAPAN','从打印设备到汽车热管理|プリンターから車両熱制御へ|From printers to vehicle thermal control','<p class="opening">'+tr('我喜欢把软件里的一个变量，一直追到机器上能观察到的变化。做汽车软件以后，我也开始反过来追问：这次变化，真的符合最初那条需求吗？|ソフトウェアの変数を、機械の動きとして見えるところまで追うのが好きです。車載開発では、逆にその動きが元の要求を満たすかも考えるようになりました。|I like following a variable all the way to a change I can observe in a machine. Working in automotive software taught me to trace the path back, too. Does that change meet the original requirement?')+'</p><div class="years">'+historyRows.map(([year,h,p])=>'<div><time>'+year+'</time><h3>'+tr(h)+'</h3><p>'+tr(p)+'</p></div>').join('')+'</div>')+
 block('work','FIELD NOTES / SELECTED CASES','我怎样排查问题|問題をどう切り分けるか|How I investigate a problem','<p>'+tr('以下是我做过的工作和从中总结的方法。示意图与数值均用于讲解，已省略项目和客户细节。|担当した仕事と、そこから学んだ手順です。図と数値は説明用で、案件や顧客の詳細は省いています。|These accounts describe my work and the methods I took away from it. Diagrams and numbers are illustrative. Client and project details are omitted.')+'</p><div class="trio">'+cases.map(([k,h,p,q,r,l,id],i)=>'<div class="story">'+tag(k)+'<h3>'+tr(h)+'</h3>'+chart(i)+'<div class="legend">'+tr(r)+'</div><p>'+tr(p)+'</p><details id="case'+i+'" data-index="'+k+'"><summary>'+tr('展开思路|考え方を読む|Read the reasoning')+'</summary><p>'+tr(q)+'</p></details>'+link(id,l)+'</div>').join('')+'</div>')+
 block('results','CONTRIBUTIONS / PORTFOLIO','项目经历与个人作品|プロジェクト経験と個人制作|Project experience and personal work','<div class="split"><div><h3>'+tr('团队项目 · Automotive SPICE|チームでの経験 · Automotive SPICE|Team project · Automotive SPICE')+'</h3><p>'+tr('我曾参与一个在评估范围内达到 CL2 的项目。后来，我在中日团队推进流程实践时，参与设计评审和技术支持，帮助同事梳理需求、设计与测试证据之间的关系。|評価対象の範囲で CL2 を達成したプロジェクトに参加しました。その後、日中チームで設計レビューと技術支援に携わり、要求、設計、試験証拠の関係を整理しました。|I contributed to a project that achieved CL2 within its assessed scope. Later I supported teams in Japan and China through design reviews and technical discussions about how requirements, designs and test evidence fit together.')+'</p></div><div><h3>'+tr('个人作品 · 可交互的工程手册|個人制作 · 触って学ぶ技術資料|Personal work · An interactive handbook')+'</h3><p>'+tr('我把评审中反复出现的问题整理成三语手册，并借助 AI 制作了可操作的实验。你可以自己移动采样点，或试着找出覆盖率报告遗漏的错误。|レビューで繰り返し出会う疑問を三言語でまとめ、AI と一緒に実験を作りました。取得点を動かしたり、網羅率だけでは見えない誤りを探したりできます。|I turned recurring review questions into a trilingual handbook and built interactive demonstrations with AI assistance. Move a sampling instant or expose an error that a coverage report can miss.')+'</p>'+link('map','ASPICE V 模型|ASPICE V モデル|ASPICE V-model')+'　'+link('coverage','覆盖率实验|網羅率実験|Coverage lab')+'</div></div>')+
@@ -45,9 +98,10 @@ block('expertise','TECHNICAL INDEX','技术版图|技術分野|Technical map','<
 ['Automotive SPICE','需求、架构与验证之间的追踪关系|要求・構造・検証の追跡関係|Tracing requirements through design and verification','map','技术手册|技術資料|Handbook'],
 ['AI','探索代码阅读、数据流可视化和多智能体协作|コード読解、データフローの可視化、複数エージェントの連携を試行|Exploring code reading, data flow visualization and multiple agents','ai','成长记录|学習記録|Journal']
 ].map(([k,q,id,l])=>'<div><b>'+k+'</b><span>'+tr(q)+'</span>'+link(id,l)+'</div>').join('')+'</div>')+
+block('toolbox','BEN / TOOLBOX','Ben 的工具箱|Ben の道具箱|Ben’s toolbox','')+
 block('growth','IN PROGRESS','我在坚持的事|続けていること|What I keep practicing','<div class="trio">'+habits.map(([k,h,p])=>'<div>'+tag(k)+'<h3>'+tr(h)+'</h3><p>'+tr(p)+'</p></div>').join('')+'</div>')+
 block('ai','AFTER HOURS / AI JOURNAL','我与 AI 一起成长|AI と一緒に学ぶ|Growing with AI','<div class="split"><div><p class="opening">'+tr('工作之余，我喜欢拿同一个问题，换几种问法，看 AI 的回答在哪里开始不一样。这里记下的，是我自己提问方式的变化。|仕事を離れて、同じ問いを言い換えたときに AI の答えがどこで変わるか試すのが好きです。自分の問い方の変化を記録しています。|For fun I ask the same question in different ways and watch where the answers diverge. This journal follows how my own questions have changed.')+'</p><div class="aiLinks">'+link('panorama','我的 AI 使用全景|AI 活用の全体像|Explore the AI panorama')+link('weekly','证据周志|週の記録|Weekly notes')+link('archive','数字的我|自分の記録|Digital self')+'</div></div><div>'+ai.map(([h,p],i)=>'<details id="ai'+i+'" '+(i===0?'open':'')+'><summary>'+tr(h)+'</summary><p>'+tr(p)+'</p></details>').join('')+'</div></div>')
-expanded.forEach(id=>{if(el(id))el(id).open=true})
+toolbox();expanded.forEach(id=>{if(el(id))el(id).open=true})
 }
 document.querySelectorAll('#notes details').forEach((x,i)=>x.id='note'+i)
 root.onclick=e=>{let a=e.target.closest('a');if(!a)return
