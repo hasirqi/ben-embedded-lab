@@ -11,7 +11,7 @@
       "从工程工具到个人作品集",
       "我和 AI 讨论了一个问题：别人第一次打开网站，能看出我做过什么吗？",
       "保留汽车线框首屏，把工程经历、个人作品和学习目标串起来，再把网站迁到 GitHub Pages。",
-      "首页可以切换三种语言，覆盖率实验也能直接运行。",
+      "首页可以切换三种语言，覆盖率实验也能直接运行。后来我关掉网络，检查离线副本能否读周志、切换语言并生成新的记录文件。",
       "把工具摆在最前面，反而让人看不到作者。",
       "继续记录一项技术是怎样从疑问变成可运行的例子的。"
     ],
@@ -19,7 +19,7 @@
       "技術ツールから個人作品集へ",
       "初めてサイトを開く人に、自分の仕事が伝わるかを AI と考えました。",
       "車のトップ画面を残し、経歴、作品、学習目標を結び、GitHub Pages に移しました。",
-      "三言語の表示と網羅率の実験をサイトで確認できます。",
+      "三言語の表示と網羅率の実験をサイトで確認できます。さらにネットを切り、週報の閲覧、言語切替、新しい記録ファイルの作成を確認しました。",
       "ツールを前に出しすぎると、作者の姿が見えなくなりました。",
       "疑問を動く例に変える過程を記録します。"
     ],
@@ -27,7 +27,7 @@
       "From engineering tools to a portfolio",
       "I asked what a first-time visitor could tell about my work.",
       "I kept the wireframe car, connected career milestones to working demos and moved the site to GitHub Pages.",
-      "Visitors can switch languages and run the coverage experiment.",
+      "Visitors can switch languages and run the coverage experiment. I also tested reading entries, switching languages and generating a new journal file offline.",
       "Leading with tools made the author hard to find.",
       "Document how a technical question becomes a working example."
     ]
@@ -78,7 +78,7 @@
       "没有 else 的 if，怎样才算覆盖了两条路径？",
       "我把几种 C 语言判断结构摆在一起，分别讨论静态规则、语句和分支。",
       "用一个温度阈值就能写出真假两组输入，再加一个刚好相等的值。",
-      "语法合规和走过所有分支回答的是不同问题。",
+      "语法合规和走过所有分支回答的是不同问题。同周学 align 时，我也试着把抽象词放进动作里：把双脚对准目标线，再从动作记住 alignment。",
       "把边界遗漏做成可点选的例子。"
     ],
     "ja": [
@@ -86,7 +86,7 @@
       "else のない if で両経路をどう確認するか。",
       "C の条件文を並べ、静的規則、命令、分岐を分けました。",
       "温度閾値の上下と一致の三つの値で確認できます。",
-      "規約への適合と分岐の実行は別の問いです。",
+      "規約への適合と分岐の実行は別の問いです。同じ週に align を学ぶときも、両足を目標線にそろえる動作と alignment を結び付けました。",
       "境界の見落としを操作できる例にします。"
     ],
     "en": [
@@ -94,8 +94,74 @@
       "How can an if without an else cover both paths?",
       "I compared C decisions and separated static rules, statements and branches.",
       "A temperature threshold gives two sides and an equality case.",
-      "Rule compliance and branch execution answer different questions.",
+      "Rule compliance and branch execution answer different questions. That week I also paired align with placing my feet along a target line, giving alignment a physical cue.",
       "Turn the missed boundary into an interactive example."
+    ]
+  },
+  {
+    "start": "2026-12-07",
+    "date": "2026-12-13",
+    "accounts": [
+      2,
+      5,
+      8
+    ],
+    "zh": [
+      "一句“输出 z”，漏掉了什么？",
+      "12 月 7 日，我请 AI 写一道 C 语言练习：x、y 都小于零时，输出 z。我后来才补充，z 是指针。",
+      "我把问题拆成两步：先看条件什么时候成立，再看函数把结果写到了哪里。",
+      "用 x = −1、y = −2 代入示例，判断为真。通过指针写回 1，调用方才能从原变量读到这个值。",
+      "“算出正确的值”和“调用方拿到正确的值”是两个检查点。漏掉参数类型，解法就可能答非所问。",
+      "给练习加两组输入：一个值恰好为零，另一个用例只有一个负数。"
+    ],
+    "ja": [
+      "「z を出力する」だけで伝わるか",
+      "12 月 7 日、x と y がともに負なら z を出力する C の問題を AI に出しました。z はポインタだと後で補足しました。",
+      "条件が成立する場合と、関数が結果を書き込む場所を分けて考えました。",
+      "例に x = −1、y = −2 を当てはめると真になります。ポインタ経由で 1 を書くと、呼び出し側の変数から読めます。",
+      "計算結果と呼び出し側での受け取りは別々に確認します。引数の型が答えを左右しました。",
+      "片方がゼロの場合と、負の値が一つだけの場合を追加します。"
+    ],
+    "en": [
+      "What did “output z” leave out?",
+      "On December 7 I asked AI for a C exercise with two negative inputs. Only later did I specify that z was a pointer.",
+      "I separated when the condition holds from where the function writes the result.",
+      "For x = −1 and y = −2, the condition is true. Writing 1 through the pointer makes it visible in the caller’s variable.",
+      "Computing a value and returning it to the caller are separate checks. One missing type changed the answer.",
+      "Try a zero boundary and a pair with just one negative number."
+    ]
+  },
+  {
+    "start": "2026-11-30",
+    "date": "2026-12-06",
+    "accounts": [
+      3,
+      5,
+      8
+    ],
+    "zh": [
+      "打卡之后，第二天应该留下什么？",
+      "12 月 2 日，我和 AI 讨论一个小工具：每天完成一件事，能不能给自己一张想分享的海报？",
+      "我把海报和打卡记录分开设计。海报当天展示，第二天只留下日期。文案既能随机生成，也能由使用者自己写。",
+      "这一轮留下了交互规则和文案方向。它们是设计草案，还没有验证用户是否愿意每天使用。",
+      "讨论从“还可以加什么”转到“明天保留什么”，功能边界清楚了。",
+      "用连续两天的操作演练日期切换，检查旧记录与新海报是否互相影响。"
+    ],
+    "ja": [
+      "記録した翌日に何を残すか",
+      "12 月 2 日、一日の達成を共有したくなるポスターにできないか、AI と考えました。",
+      "ポスターと日付の履歴を分け、翌日は日付だけ残す設計にしました。文章はランダム生成と自作を選べます。",
+      "操作ルールと文案の方向をまとめました。まだ設計案で、継続利用は未検証です。",
+      "機能追加より翌日に残すものを考えると、仕様が明確になりました。",
+      "二日分の操作で、前日の履歴と新しいポスターが干渉しないか確かめます。"
+    ],
+    "en": [
+      "What should survive a daily check-in?",
+      "On December 2 I asked AI how a small daily accomplishment could become a poster worth sharing.",
+      "I separated the poster from the log. The poster lasts one day, the date remains, and the caption can be generated or written by hand.",
+      "I came away with interaction rules and a copy direction. These were design drafts, with no evidence yet of repeat use.",
+      "Asking what should remain tomorrow made the scope clearer than adding more features.",
+      "Walk through two consecutive days to check that a new poster leaves the previous entry intact."
     ]
   },
   {
