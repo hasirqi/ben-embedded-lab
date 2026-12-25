@@ -51,7 +51,8 @@ const domains=["www.planttext.com","plantuml.com","mermaid.live","www.drawio.com
 domains.push(...["chatgpt.com","notebooklm.google.com","www.deepl.com/en/write","learn.microsoft.com/en-us/power-query/combine-files-overview","www.libreoffice.org/discover/calc/","pdfsam.org/pdfsam-basic","tools.pdf24.org/en/ocr-pdf","youglish.com","www.merriam-webster.com/dictionary/align","www.irodori.jpf.go.jp","www.gavo.t.u-tokyo.ac.jp/ojad","tenki.jp","transit.yahoo.co.jp","kakaku.com"])
 let pins=new Set(),cat=0,query='',byte=128
 try{pins=new Set(JSON.parse(localStorage.benPins||'[]'))}catch{}
-let activeTool=0
+let activeTool=({canoe:6,can:7,layout:8,trace:9,excel:10})[new URLSearchParams(location.search).get('tool')]
+if(!Number.isInteger(activeTool))activeTool=0
 const drafts=[]
 function bench(box){
 const ui=document.createElement('div'),byteBox=box.querySelector('.byte')
@@ -116,6 +117,273 @@ check(s&&[a,b,c,d].every(x=>Number.isInteger(x)&&x>=0)&&a+b+c+d<1440,'请填写�
 let [h,m]=s.split(':').map(Number),leave=h*60+m-a-b-c
 function clock(n){return (n<0?tr('前一天 |前日 |Previous day '):'')+[Math.floor((n+1440)%1440/60),(n+1440)%60].map(x=>String(x).padStart(2,'0')).join(':')}
 return tr('开始准备 |支度開始 |Get ready ')+clock(leave-d)+'\n'+tr('最晚出门 |出発期限 |Leave by ')+clock(leave)+'\n'+tr('预计到达 |到着予定 |Arrive ')+clock(leave+a+b)})
+
+function extras(){
+const E=(tag,t)=>{let x=document.createElement(tag);if(t!=null)x.textContent=t;return x}
+const bad=(t='格式错误或超出限制|形式または上限を確認|Invalid format or limit exceeded')=>{throw Error(tr(t))}
+const H=(n,w=2)=>n.toString(16).toUpperCase().padStart(w,'0'),hexdata=a=>Array.from(a,n=>H(n)).join(' ')
+ui.append(E('style',`
+#bench .pro textarea,#bench .pro select{font:15px/1.6 monospace;width:100%;background:#061521;color:#ecf6ff;border:1px solid #486174;border-radius:6px;padding:10px}
+#bench .pro textarea{min-height:105px;resize:vertical}
+#bench .pro label{min-width:0}
+#bench .pro .wide{grid-column:1/-1}
+#bench .sc{max-height:370px;overflow:auto;margin:14px 0;border-radius:8px}
+#bench .pro table{border-collapse:collapse;width:100%;font:14px/1.6 monospace}
+#bench .pro th,#bench .pro td{text-align:left;padding:9px;border-bottom:1px solid #294456;max-width:470px;white-space:pre-wrap;overflow-wrap:anywhere;min-width:74px}
+#bench .pro th{position:sticky;top:0;background:#153347;color:#85eee2}
+#bench .pro tr:hover{background:#17364d}
+#bench .pro .warn{color:#ffc484}
+#bench .pro .mem{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}
+#bench .mem span{padding:8px 0;text-align:center;background:#154759;font:14px monospace}
+#bench .mem span.pad{background:#684629;color:#ffe1ba}
+#bench .pro input[type=file]{max-width:100%;font-size:13px}
+#bench .pro button{margin:10px 6px 0 0}
+#bench .pro{min-width:0;overflow-wrap:anywhere}
+`))
+function panel(title,hint){
+let p=E('div'),form=E('div'),out=E('div'),bar=E('div')
+p.className='byte pro';form.className='fields';add(title,p)
+p.append(E('small','BEN / LOCAL LAB'),E('h3',tr(title)),E('p',tr(hint)),form,bar,out)
+function field(s,v='',type='text',wide=false){
+let l=E('label',tr(s)),x=E(type==='area'?'textarea':Array.isArray(type)?'select':'input')
+if(Array.isArray(type))type.forEach((t,i)=>x.add(new Option(tr(t),i)))
+else if(type!=='area'){x.type=type;if(type==='number')x.step='any'}
+if(wide)l.className='wide'
+x.value=v;l.append(x);form.append(l);return x}
+function msg(s,b=false){let x=E('output',s);x.className='answer'+(b?' bad':'');out.append(x)}
+let seq=0
+function run(fn){return async()=>{let i=++seq;out.replaceChildren();try{await fn(()=>i===seq)}catch(e){if(i===seq){out.replaceChildren();msg(e.message,true)}}}}
+function action(s,fn){let b=E('button',tr(s));b.onclick=run(fn);bar.append(b);return b}
+function table(head,rows,download=false){
+head=head.map(x=>tr(x))
+if(download){let b=E('button',tr('导出 CSV|CSV 出力|Export CSV'));out.append(b)
+b.onclick=()=>{let quote=v=>{let s=String(v);if(/^\s*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
+let a=E('a'),url=URL.createObjectURL(new Blob(['\uFEFF',[head,...rows].map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));a.href=url;a.download='ben-review.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)}}
+let sc=E('div'),t=E('table'),h=E('tr');sc.className='sc';sc.append(t);t.append(h);head.forEach(x=>h.append(E('th',x)))
+for(let row of rows.slice(0,150)){let r=E('tr');for(let v of row){let c=E('td');if(v instanceof Node)c.append(v);else c.textContent=v;if(/⚠|ERROR/.test(c.textContent))c.className='warn';r.append(c)}t.append(r)}
+out.append(sc);if(rows.length>150)out.append(E('small','150 / '+rows.length))}
+return {p,field,form,action,run,table,msg,out}}
+const number=x=>{if(!x.value.trim()||!Number.isFinite(+x.value))bad();return +x.value}
+let log=panel('CANoe 日志|CANoe ログ|CANoe logs','本地读取 BLF（CAN、CAN FD、LIN）或 ASC（十六进制 CAN、CAN FD）。64 MiB / 30 万条。切换语言会重置本组输入。|BLF（CAN、CAN FD、LIN）または ASC（16進 CAN、CAN FD）を端末内で処理。64 MiB / 30万件。言語変更で入力をリセット。|Local BLF (CAN, CAN FD, LIN) or hex ASC (CAN, CAN FD). 64 MiB / 300k events. Switching languages resets these tools.')
+let ci=panes.length,c=panel('CAN 信号|CAN 信号|CAN signal','仅粘贴数据区。DBC 锯齿编号，Intel 从最低位开始，Motorola 从最高位开始。|データのみ入力。DBC の開始ビットは Intel で LSB、Motorola で MSB。|Payload only. DBC sawtooth bit numbering. Intel starts at LSB, Motorola at MSB.')
+let raw=c.field('Data · HEX','34 12 FE FF 00 00 00 00','area',true),start=c.field('起始位|開始ビット|Start bit',0,'number'),len=c.field('位长|ビット長|Length',16,'number'),order=c.field('字节序|バイト順|Order',0,['Intel','Motorola']),sign=c.field('类型|型|Type',0,['Unsigned','Signed']),factor=c.field('系数|係数|Factor',0.1,'number'),offset=c.field('偏移|オフセット|Offset',0,'number')
+let decode=c.run(()=>{
+let a=raw.value.trim().replace(/0x/gi,'').replace(/[\s,，]/g,'').match(/.{1,2}/g)||[]
+if(!a.length||a.length>64||a.some(x=>!/^[0-9a-f]{2}$/i.test(x)))bad('输入 1–64 字节 HEX|1～64 バイトの HEX を入力|Enter 1–64 hex bytes')
+let k=number(start),n=number(len),m=+order.value,val=0n,path=[]
+if(!Number.isInteger(k)||!Number.isInteger(n)||n<1||n>64)bad()
+for(let j=0;j<n;j++){
+if(k<0||k>=a.length*8)bad('信号超出数据区|データ範囲外|Signal exceeds payload')
+path.push(k);let bit=(parseInt(a[k>>3],16)>>(k%8))&1
+val|=BigInt(bit)<<BigInt(m?n-1-j:j);k=m?(k%8?k-1:k+15):k+1}
+let v=+sign.value?BigInt.asIntN(n,val):val,f=number(factor),o=number(offset),ans=Number(v)*f+o
+if(!Number.isFinite(ans))bad()
+c.msg('RAW  0x'+H(val,Math.ceil(n/4))+' = '+v+'\n'+tr('物理值|物理値|Physical')+'  '+v+' × '+f+' + '+o+' ≈ '+Number(ans.toPrecision(14)))
+c.out.append(E('p','BIT  '+path.join(' → ')))})
+c.form.oninput=decode;decode()
+async function unzip(a,mode,max){
+let rd=new Blob([a]).stream().pipeThrough(new DecompressionStream(mode)).getReader(),parts=[],size=0
+while(true){let {done,value}=await rd.read();if(done)break
+if((size+=value.length)>max){await rd.cancel();bad()}parts.push(value)}
+return new Uint8Array(await new Blob(parts).arrayBuffer())}
+const view=a=>new DataView(a.buffer,a.byteOffset,a.length)
+async function parse(file){
+let events=[],skip=new Map()
+function ignore(k){skip.set(k,(skip.get(k)||0)+1)}
+function put(t,bus,id,data,err='',dir=''){
+if(events.length>=300000)bad()
+events.push({t,bus,id,data,err,dir})}
+if(file.size>64*1024*1024)bad()
+if(/\.asc$/i.test(file.name)){
+let relative=false,t=0
+for(let line of (await file.text()).split(/\r?\n/)){
+if(/^\s*base\s+dec/i.test(line))bad('请导出 HEX|HEX で出力|Export base hex')
+if(/timestamps\s+relative/i.test(line))relative=true
+if(/Begin Triggerblock/i.test(line)&&events.length)bad('请按触发块拆分|トリガー別に分割|Split by trigger block')
+let v=line.trim().split(/\s+/);if(!/^\d+(\.\d+)?$/.test(v[0]))continue
+t=(relative?t:0)+Number(v[0])*1000
+let fd=v[1]==='CANFD',ch=v[fd?2:1],id=v[fd?4:2],dir=v[3]
+if(!/^\d+$/.test(ch)){ignore('ASC other');continue}
+if(v.slice(2,6).some(x=>/^ErrorFrame$/i.test(x))){put(t,'CAN'+ch,'-',[],'CAN ERROR');continue}
+if(!/^[\da-f]{1,8}x?$/i.test(id)||!/^(Rx|Tx)$/i.test(dir)){ignore('ASC other');continue}
+let j=fd?(/^[01]$/.test(v[5])?8:9):5,n=+v[j],a=v.slice(j+1,j+1+n)
+if(!fd&&v[4]!=='d'||!Number.isInteger(n)||n<0||n>(fd?64:8)||a.length!==n||a.some(x=>!/^[\da-f]{1,2}$/i.test(x))){ignore('ASC format');continue}
+put(t,'CAN'+ch,H(parseInt(id,16),3)+(/x$/i.test(id)?'x':''),a.map(x=>parseInt(x,16)),'',dir)}
+}else if(/\.blf$/i.test(file.name)){
+let src=new Uint8Array(await file.arrayBuffer()),dv=view(src),parts=[],size=0
+if(dv.getUint32(0,true)!==0x47474f4c)bad()
+function obj(v,i){
+while(i<v.byteLength&&v.getUint8(i)===0)i++
+if(i===v.byteLength)return null
+if(v.getUint32(i,true)!==0x4a424f4c)bad()
+let h=v.getUint16(i+4,true),end=i+v.getUint32(i+8,true)
+if(h<16||end>v.byteLength||end<i+h)bad()
+return [i,h,end,v.getUint32(i+12,true)]}
+for(let p=dv.getUint32(4,true);p<src.length;){
+let o=obj(dv,p);if(!o)break
+let [i,h,end,type]=o;p=end
+if(type!==10){ignore('BLF '+type);continue}
+let mode=dv.getUint16(i+h,true),a=src.subarray(i+h+16,end)
+if(mode===2)a=await unzip(a,'deflate',134217728-size);else if(mode!==0)bad()
+if((size+=a.length)>134217728||a.length!==dv.getUint32(i+h+8,true))bad()
+parts.push(a)}
+let data=new Uint8Array(await new Blob(parts).arrayBuffer()),v=view(data)
+for(let p=0;p<data.length;){
+let o=obj(v,p);if(!o)break
+let [i,h,end,z]=o;p=end
+if(h<32||![1,2].includes(v.getUint16(i+6,true))){ignore('Header');continue}
+let q=i+h,t=Number(v.getBigUint64(i+24,true))*(v.getUint32(i+16,true)&1?0.01:0.000001),d=view(data.subarray(q,end)),u=j=>d.getUint8(j),w=j=>d.getUint16(j,true),l=j=>d.getUint32(j,true)
+function payload(j,n,max){if(n>max||j+n>d.byteLength)bad();return data.subarray(q+j,q+j+n)}
+if([1,86,100,101].includes(z)){
+let f=z===101,n=f?u(2):z===100?u(14):u(3),id=l(4)
+if(!f&&(u(2)&128)){ignore('RTR');continue}
+put(t,'CAN'+(f?u(0):w(0)),H(id&0x1fffffff,3)+(id>>>31?'x':''),payload(f?40:z===100?20:8,n,z>=100?64:8),'',(f?u(34):u(2)&1)?'Tx':'Rx')
+}else if([2,73,104].includes(z))put(t,'CAN'+(z===104?u(0):w(0)),'-',[],'CAN ERROR '+z)
+else if([11,57,12,60].includes(z)){
+let f=z>=57
+put(t,'LIN'+w(f?12:0),H(u(f?37:2)),payload(f?112:4,u(f?38:3),8),[12,60].includes(z)?'LIN CRC ERROR':'')
+}else if([14,15,16,18,58,59,61].includes(z)){
+let reason=({14:'RX',15:'TX',16:'TIMEOUT',18:'SYNC',58:'TX',59:'SYNC',61:'RX'})[z]
+put(t,'LIN'+w(z>=58?12:0),[58,61].includes(z)?H(u(37)):'-',[],'LIN '+reason+' ERROR')}
+else ignore('BLF '+z)}
+}else bad()
+return {events:events.sort((a,b)=>a.t-b.t),skip}}
+
+
+let file=log.field('BLF / ASC','','file',true),id=log.field('ID · HEX'),bus=log.field('通道|チャンネル|Channel'),limit=log.field('间隔上限 ms (0 = OFF)|間隔上限 ms (0 = OFF)|Gap limit ms (0 = OFF)',0,'number'),mode=log.field('显示|表示|Show',0,['全部|すべて|All','仅异常|異常のみ|Alerts']),page=log.field('页码|ページ|Page',1,'number')
+bus.placeholder='CAN1 / LIN1';id.placeholder='123 / 18FF0101x';file.accept='.blf,.asc'
+let trace=null
+function present(){
+if(!trace)bad('请选择文件或载入示例|ファイルまたは例を選択|Select a file or load the demo')
+let {events,skip}=trace,L=number(limit),s=id.value.trim().replace(/^0x/i,'').toUpperCase(),ch=bus.value.trim().toUpperCase(),pg=number(page)
+if(L<0||pg<1||!Number.isInteger(pg)||s&&!/^[\dA-F]+X?$/.test(s))bad()
+let stats=new Map(),prev=new Map(),rows=[],issues=[],errors=0,gaps=0
+events.forEach((a,i)=>{
+let key=a.bus+' '+a.id+' '+a.dir,dt='',issue=a.err
+if(!issue){if(prev.has(key))dt=+(a.t-prev.get(key)).toFixed(5);prev.set(key,a.t)}
+if(ch&&ch!==a.bus||s&&s.replace(/^0+(?=.)/,'')!==a.id.toUpperCase().replace(/^0+(?=.)/,''))return
+let stat=stats.get(key)
+if(!stat){stat=[a.bus,a.id,a.dir,0,0,null,null];stats.set(key,stat)}
+if(issue)stat[4]++
+else{stat[3]++;if(dt!==''){stat[5]=Math.min(stat[5]??dt,dt);stat[6]=Math.max(stat[6]??dt,dt)}}
+if(issue)errors++
+else if(L&&dt>L){gaps++;issue='⚠ Δt'}
+if(issue)issues.push([i,a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue])
+if(!+mode.value||issue)rows.push([i,dt,issue])})
+log.msg(tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+'  ·  Δt > '+L+' ms × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
+log.out.append(E('p',tr('Δt 按通道、ID、方向比较相邻有效帧。超时仅作线索，按实际调度设置。点击定位查看全总线上下文。|Δt は同一チャネル・ID・方向の正常フレーム間隔。超過は参考値。前後の全チャネルを確認できます。|Δt compares valid frames by channel, ID and direction. Set limits per schedule. Gaps are clues only. Inspect nearby traffic across channels.')))
+if(stats.size){log.out.append(E('h4',tr('通道与 ID 统计 · 不受仅异常开关影响|チャネルと ID 別集計・異常のみの設定を除く|Channel and ID summary · includes normal traffic')))
+log.table(['Bus','ID','Dir','Frames','Errors','Min ms','Max ms'],[...stats.values()].map(r=>r.map(x=>x??'–')),true)}
+if(!rows.length)return
+if(issues.length)log.out.append(E('h4',tr('异常列表|異常一覧|Alerts')))
+if(issues.length)log.table(['#','ms','Bus','ID','Dir','Δ ms','Event'],issues,true)
+const detail=E('div');log.out.append(detail)
+function show(j){detail.replaceChildren(E('h4',tr('事件前后 ± 5 帧|前後 5 フレーム|Context ± 5 frames')))
+for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],x=E('div',(k===j?'▶ ':'')+a.t.toFixed(5)+' ms  '+a.bus+' '+a.id+' '+a.dir+' '+a.err+' '+hexdata(a.data));x.style.cssText='font:14px/1.8 monospace;color:'+(k===j?'#ffc484':'#bcdbed');detail.append(x)}}
+if(issues.length){
+show(issues[0][0]);let table=log.out.querySelectorAll('table')[1]
+issues.slice(0,150).forEach(([j],i)=>{let btn=E('button','#'+j);btn.onclick=()=>{show(j);detail.scrollIntoView({block:'center'})};table.rows[i+1].cells[0].replaceChildren(btn)})}
+let total=Math.ceil(rows.length/100)
+pg=Math.min(total,pg);page.value=pg
+log.out.append(E('p',pg+' / '+total))
+for(let d of [-1,1]){let b=E('button',d<0?'←':'→');b.disabled=pg+d<1||pg+d>total;b.onclick=()=>{page.value=pg+d;refresh()};log.out.append(b)}
+log.table(['ms','Bus','ID','Dir','Δ ms','Data / Event','±5','→ CAN'],rows.slice((pg-1)*100,pg*100).map(([j,dt,issue])=>{
+let a=events[j],b=E('button','#'+j),send=E('button','→ CAN')
+b.onclick=()=>{show(j);detail.scrollIntoView({block:'center'})}
+send.onclick=()=>{raw.value=hexdata(a.data);decode();select(ci);c.p.scrollIntoView()}
+return [a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue+' '+hexdata(a.data),b,a.data.length&&a.bus.startsWith('CAN')?send:'']}))}
+let refresh=log.run(present)
+function reset(){id.value=bus.value='';mode.value=0;page.value=1;limit.value=0}
+file.onchange=log.run(async current=>{trace=null;reset();if(!file.files.length)return
+log.msg(tr('读取中…|読込中…|Reading…'));let t=await parse(file.files[0]);if(current()){trace=t;refresh()}})
+for(let x of [id,bus,limit,mode,page])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
+log.action('筛选|適用|Apply',present)
+log.action('载入故障示例|異常例|Demo trace',async current=>{
+file.value='';reset();limit.value=15
+let t=await parse(new File(['0.000 1 123 Rx d 2 01 02\n0.010 1 123 Rx d 2 02 02\n0.012 1 ErrorFrame\n0.039 1 123 Rx d 2 04 02'], 'test.asc'))
+if(current()){trace=t;present()}})
+log.action('清空|消去|Clear',()=>{trace=null;file.value='';reset()})
+let st=panel('C 结构体|C 構造体|C layout','固定宽度整数、float、double 和一维数组。自然对齐取类型大小与 Pack 的较小值。橙色为填充。以目标 ABI 为准。|固定幅整数・float・double・一次元配列。型サイズと Pack の小さい方に整列。橙はパディング。実機 ABI を確認。|Fixed-width integers, float, double and 1D arrays. Alignment = min(type size, pack). Orange is padding. Verify the target ABI.')
+let decl=st.field('C','uint8_t mode;\nuint32_t timer;\nuint16_t adc[2];\nuint8_t flag;','area',true),pack=st.field('Pack',0,['8','4','2','1'])
+st.form.oninput=st.run(()=>{
+let rows=[],map=[],max=1,names=new Set()
+function align(n){while(map.length%n)map.push('·')}
+for(let line of decl.value.replace(/\/\/.*/g,'').split(/[;\n]/).map(s=>s.trim()).filter(Boolean)){
+let m=line.match(/^(u?int(?:8|16|32|64)_t|char|float|double)\s+([a-zA-Z_]\w*)\s*(?:\[\s*(\d+)\s*\])?$/)
+if(!m||names.has(m[2]))bad('检查声明或重复字段|宣言と重複を確認|Check declarations and duplicate fields')
+names.add(m[2]);let w=({char:1,float:4,double:8})[m[1]]||+m[1].match(/\d+/)[0]/8,n=w*Number(m[3]||1),a=Math.min(w,8>>pack.value)
+if(!n||map.length+n>4096)bad()
+max=Math.max(a,max);align(a);rows.push([rows.length+1,m[2],map.length,a,n]);while(n--)map.push(rows.length)}
+if(!rows.length)bad();align(max);st.msg('sizeof = '+map.length+' B   ·   align = '+max+' B   ·   padding = '+map.filter(x=>x==='·').length+' B')
+let mem=E('div');mem.className='mem';map.forEach((v,i)=>{let x=E('span',v);x.title='+'+i+' '+(rows[v-1]?.[1]||'padding');if(v==='·')x.className='pad';mem.append(x)});st.out.append(mem);st.table(['#','Field','Offset','Align','Bytes'],rows)})
+st.form.oninput()
+let trc=panel('ASPICE 追踪|ASPICE 追跡|ASPICE trace','粘贴三列（需求、设计、测试），用 Tab 或逗号分隔，无表头。每行一条关系，空白表示缺失。只查已列出的 ID，不评价内容充分性。|要求・設計・テストをタブかカンマで区切り見出しなしで貼付。空欄は欠落。記載 ID のリンクのみ確認。|Paste requirement, design, test columns as TSV or comma separated. No header. Leave missing links blank. Checks listed IDs only, not adequacy.')
+let links=trc.field('REQ → DESIGN → TEST','R01,D01,T01\nR02,D02,\nR03,,\n,D03,\n,,T04','area',true)
+trc.form.oninput=trc.run(()=>{
+let list=[new Map(),new Map(),new Map()]
+for(let row of links.value.split(/\r?\n/).filter(x=>x.trim())){
+let a=row.split(row.includes('\t')?'\t':',').map(s=>s.trim());if(a.length>3||!a.some(Boolean))bad()
+a.forEach((x,i)=>{if(x){if(!list[i].has(x))list[i].set(x,[new Set(),new Set(),new Set()]);a.forEach((v,j)=>{if(v&&j!==i)list[i].get(x)[j].add(v)})}})}
+let rows=[],count=0
+list.forEach((l,i)=>l.forEach((a,x)=>{let miss=[];if(i!==0&&!a[0].size)miss.push('REQ');if(i!==1&&!a[1].size)miss.push('DESIGN');if(i!==2&&!a[2].size)miss.push('TEST');if(miss.length)count++
+rows.push([['REQ','DESIGN','TEST'][i],x,miss.length?'⚠ '+miss.join(' + '):'✓',...a.map(s=>[...s].join(', '))])}))
+if(!rows.length)bad();trc.msg(tr('缺少直接关联|直接リンク不足|Missing direct links')+'  '+count+' / '+rows.length)
+trc.table(['Type','ID','缺项|不足|Missing','REQ','DESIGN','TEST'],rows,true)})
+trc.form.oninput()
+
+
+let xl=panel('Excel 差异|Excel 差分|Excel diff','本地比较 .xlsx 的工作表、单元格原值及公式。按地址对齐，不比较格式、图片或重算结果。每份 ≤ 20 MiB。|.xlsx のシート名とセル番地で値・数式を端末内比較。書式・画像・再計算を除外。各20 MiBまで。|Local .xlsx comparison by sheet and address. Raw values and formulas only, no styling, images or recalculation. 20 MiB each.')
+let old=xl.field('旧版|旧版|Before','','file'),next=xl.field('新版|新版|After','','file')
+old.accept=next.accept='.xlsx';old.onchange=next.onchange=xl.run(()=>{})
+async function workbook(f){
+if(!f||f.size>20971520||!/\.xlsx$/i.test(f.name))bad()
+let a=new Uint8Array(await f.arrayBuffer()),v=view(a),u=i=>v.getUint32(i,true),w=i=>v.getUint16(i,true),dec=new TextDecoder(),dirs=new Map(),end=a.length-22,cap=67108864
+while(end>=0&&u(end)!==0x06054b50)end--
+if(end<0)bad()
+let p=u(end+16)
+for(let j=0;j<w(end+10);j++){
+if(u(p)!==0x02014b50||w(p+8)&1)bad()
+let n=w(p+28),q=u(p+42),b=q+30+w(q+26)+w(q+28)
+dirs.set(dec.decode(a.subarray(p+46,p+46+n)),[w(p+10),a.subarray(b,b+u(p+20)),u(p+24)])
+p+=46+n+w(p+30)+w(p+32)}
+async function xml(name){
+if(!dirs.has(name))bad()
+let [method,buf,size]=dirs.get(name)
+if(size>cap||![0,8].includes(method))bad()
+let x=method===8?await unzip(buf,'deflate-raw',cap):buf
+if(x.length!==size)bad();cap-=size
+let s=dec.decode(x);if(/<!DOCTYPE/i.test(s))bad()
+let dom=new DOMParser().parseFromString(s,'application/xml')
+if(dom.querySelector('parsererror'))bad();return dom}
+let all=(x,n)=>Array.from(x.getElementsByTagNameNS('*',n)),text=x=>all(x,'t').map(t=>t.textContent).join('')
+let strings=dirs.has('xl/sharedStrings.xml')?all(await xml('xl/sharedStrings.xml'),'si').map(text):[]
+let rel=new Map(all(await xml('xl/_rels/workbook.xml.rels'),'Relationship').map(x=>[x.getAttribute('Id'),x.getAttribute('Target')]))
+let cells=new Map()
+for(let sheet of all(await xml('xl/workbook.xml'),'sheet')){
+let name=sheet.getAttribute('name'),path=rel.get(sheet.getAttribute('r:id'))
+if(!path)bad()
+let document=await xml(path.startsWith('/')?path.slice(1):'xl/'+path)
+cells.set(name+'!','Sheet')
+for(let x of all(document,'c')){
+let addr=x.getAttribute('r'),type=x.getAttribute('t')||'n',formula=all(x,'f')[0],value=all(x,'v')[0]?.textContent
+if(!addr||cells.size>200000)bad()
+if(formula){if(!formula.textContent)bad('请先展开共享公式|共有数式を展開してください|Expand shared formulas first');value='='+formula.textContent}
+else if(type==='inlineStr')value='Text · '+text(x)
+else if(value===undefined)continue
+else if(type==='s'){if(strings[value]===undefined)bad();value='Text · '+strings[value]}
+else value=type+' · '+value
+cells.set(name+'!'+addr,value)}}
+return cells}
+xl.action('开始比较|比較|Compare',async current=>{
+xl.msg(tr('读取中…|読込中…|Reading…'));let a=await workbook(old.files[0]),b=await workbook(next.files[0])
+if(!current())return
+let rows=[]
+for(let k of new Set([...a.keys(),...b.keys()]))if(a.get(k)!==b.get(k))rows.push([k,!a.has(k)?'+':!b.has(k)?'−':'Δ',a.get(k)??'',b.get(k)??''])
+xl.out.replaceChildren();xl.msg('Δ  '+rows.length);if(rows.length)xl.table(['Sheet!Cell','±','旧版|旧版|Before','新版|新版|After'],rows,true)})
+}
+extras()
+
+
 select(activeTool)
 }
 function toolbox(){
@@ -179,3 +447,4 @@ if(a.hash==='#note1')el('note1').open=true
 if(a.hash==='#coverage'){e.preventDefault();el('desk').querySelector('[data-act="v1"]').click();el('panel').querySelector('[data-act="pat0"]').closest('.box').scrollIntoView()}}
 el('lang').addEventListener('click',build);build()
 })()
+
