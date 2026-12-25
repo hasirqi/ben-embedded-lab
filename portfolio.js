@@ -164,7 +164,7 @@ for(let row of rows.slice(0,150)){let r=E('tr');for(let v of row){let c=E('td');
 out.append(sc);if(rows.length>150)out.append(E('small','150 / '+rows.length))}
 return {p,field,form,action,run,table,msg,out}}
 const number=x=>{if(!x.value.trim()||!Number.isFinite(+x.value))bad();return +x.value}
-let log=panel('CANoe 日志|CANoe ログ|CANoe logs','本地读取 BLF（CAN、CAN FD、LIN）或 ASC（十六进制 CAN、CAN FD）。64 MiB / 30 万条。切换语言会重置本组输入。|BLF（CAN、CAN FD、LIN）または ASC（16進 CAN、CAN FD）を端末内で処理。64 MiB / 30万件。言語変更で入力をリセット。|Local BLF (CAN, CAN FD, LIN) or hex ASC (CAN, CAN FD). 64 MiB / 300k events. Switching languages resets these tools.')
+let log=panel('CANoe 日志|CANoe ログ|CANoe logs','本地读取 BLF（CAN、CAN FD、LIN）或 ASC（十六进制 CAN、CAN FD）。candump · 64 MiB / 30 万条。切换语言会重置本组输入。|BLF（CAN、CAN FD、LIN）または ASC（16進 CAN、CAN FD）を端末内で処理。candump · 64 MiB / 30万件。言語変更で入力をリセット。|Local BLF (CAN, CAN FD, LIN) or hex ASC (CAN, CAN FD). candump · 64 MiB / 300k events. Switching languages resets these tools.')
 let ci=panes.length,c=panel('CAN 信号|CAN 信号|CAN signal','仅粘贴数据区。DBC 锯齿编号，Intel 从最低位开始，Motorola 从最高位开始。|データのみ入力。DBC の開始ビットは Intel で LSB、Motorola で MSB。|Payload only. DBC sawtooth bit numbering. Intel starts at LSB, Motorola at MSB.')
 let raw=c.field('Data · HEX','34 12 FE FF 00 00 00 00','area',true),start=c.field('起始位|開始ビット|Start bit',0,'number'),len=c.field('位长|ビット長|Length',16,'number'),order=c.field('字节序|バイト順|Order',0,['Intel','Motorola']),sign=c.field('类型|型|Type',0,['Unsigned','Signed']),factor=c.field('系数|係数|Factor',0.1,'number'),offset=c.field('偏移|オフセット|Offset',0,'number')
 let decode=c.run(()=>{
@@ -194,12 +194,21 @@ function put(t,bus,id,data,err='',dir=''){
 if(events.length>=300000)bad()
 events.push({t,bus,id,data,err,dir})}
 if(file.size>64*1024*1024)bad()
-if(/\.asc$/i.test(file.name)){
-let relative=false,t=0
+let magic=new Uint8Array(await file.slice(0,4).arrayBuffer())
+if(magic.join(',')!=='76,79,71,71'){
+let relative=false,t=0,dumpStart=null
 for(let line of (await file.text()).split(/\r?\n/)){
 if(/^\s*base\s+dec/i.test(line))bad('请导出 HEX|HEX で出力|Export base hex')
 if(/timestamps\s+relative/i.test(line))relative=true
 if(/Begin Triggerblock/i.test(line)&&events.length)bad('请按触发块拆分|トリガー別に分割|Split by trigger block')
+let dump=line.trim().match(/^\(([0-9]+(?:\.[0-9]+)?)\)\s+([\w.-]+)\s+([\da-f]{3,8})#(?:#[\da-f])?([\da-f]*)$/i)
+if(dump){
+let [,ts,channel,addr,data]=dump
+if(data.length%2||data.length>128){ignore('candump format');continue}
+let n=parseInt(addr,16),err=n&0x20000000
+if(dumpStart===null)dumpStart=+ts;put((+ts-dumpStart)*1000,channel.toUpperCase(),err?'-':H(n&0x1fffffff,3)+(addr.length>3?'x':''),(data.match(/../g)||[]).map(x=>parseInt(x,16)),err?'CAN ERROR':'')
+continue}
+if(/^\s*\(/.test(line)){ignore('text');continue}
 let v=line.trim().split(/\s+/);if(!/^\d+(\.\d+)?$/.test(v[0]))continue
 t=(relative?t:0)+Number(v[0])*1000
 let fd=v[1]==='CANFD',ch=v[fd?2:1],id=v[fd?4:2],dir=v[3]
@@ -209,7 +218,7 @@ if(!/^[\da-f]{1,8}x?$/i.test(id)||!/^(Rx|Tx)$/i.test(dir)){ignore('ASC other');c
 let j=fd?(/^[01]$/.test(v[5])?8:9):5,n=+v[j],a=v.slice(j+1,j+1+n)
 if(!fd&&v[4]!=='d'||!Number.isInteger(n)||n<0||n>(fd?64:8)||a.length!==n||a.some(x=>!/^[\da-f]{1,2}$/i.test(x))){ignore('ASC format');continue}
 put(t,'CAN'+ch,H(parseInt(id,16),3)+(/x$/i.test(id)?'x':''),a.map(x=>parseInt(x,16)),'',dir)}
-}else if(/\.blf$/i.test(file.name)){
+}else{
 let src=new Uint8Array(await file.arrayBuffer()),dv=view(src),parts=[],size=0
 if(dv.getUint32(0,true)!==0x47474f4c)bad()
 function obj(v,i){
@@ -246,22 +255,197 @@ put(t,'LIN'+w(f?12:0),H(u(f?37:2)),payload(f?112:4,u(f?38:3),8),[12,60].includes
 let reason=({14:'RX',15:'TX',16:'TIMEOUT',18:'SYNC',58:'TX',59:'SYNC',61:'RX'})[z]
 put(t,'LIN'+w(z>=58?12:0),[58,61].includes(z)?H(u(37)):'-',[],'LIN '+reason+' ERROR')}
 else ignore('BLF '+z)}
-}else bad()
+}
 return {events:events.sort((a,b)=>a.t-b.t),skip}}
 
 
-let file=log.field('BLF / ASC','','file',true),id=log.field('ID · HEX'),bus=log.field('通道|チャンネル|Channel'),limit=log.field('间隔上限 ms (0 = OFF)|間隔上限 ms (0 = OFF)|Gap limit ms (0 = OFF)',0,'number'),mode=log.field('显示|表示|Show',0,['全部|すべて|All','仅异常|異常のみ|Alerts']),page=log.field('页码|ページ|Page',1,'number')
-bus.placeholder='CAN1 / LIN1';id.placeholder='123 / 18FF0101x';file.accept='.blf,.asc'
+let file=log.field('BLF / ASC / candump · LOG / TXT','','file',true),id=log.field('ID · HEX'),bus=log.field('通道|チャンネル|Channel'),limit=log.field('间隔上限 ms (0 = OFF)|間隔上限 ms (0 = OFF)|Gap limit ms (0 = OFF)',0,'number'),mode=log.field('显示|表示|Show',0,['全部|すべて|All','仅异常|異常のみ|Alerts']),page=log.field('页码|ページ|Page',1,'number')
+bus.placeholder='CAN1 / LIN1';id.placeholder='123 / 18FF0101x';file.accept='.blf,.asc,.log,.txt'
+
+function mountScope(events,issues,groups,key,inspect){
+if(!groups.size)return
+const root=E('div'),canvas=E('canvas'),chart=E('div'),legend=E('div'),bar=E('div'),read=E('div'),controls=E('div'),picker=E('select'),source=E('select'),note=E('div')
+root.className='signalScope';root.id='graphics'
+root.append(E('style',`
+#bench .signalScope{overflow:hidden;padding:14px;background:#06131f;border:1px solid #295063;border-radius:9px;margin:15px 0;font-size:14px}
+#bench .signalScope canvas{position:static;display:block;width:100%;touch-action:pan-y;cursor:crosshair}
+#bench .signalScope .channels{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+#bench .signalScope button{font-size:14px;margin:3px 4px 3px 0;padding:8px 10px}
+#bench .signalScope select{max-width:100%;min-width:0;padding:7px}
+#bench .signalScope .pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px;align-items:end}
+#bench .signalScope .pick input{padding:8px}
+#bench .signalScope .readout{font:14px/1.7 monospace;color:#d0deeb;margin:9px 0}
+#bench .signalScope .focus{color:#ffb180}
+#bench .signalScope .rail{position:absolute;pointer-events:none;top:9px;bottom:30px;border-left:1px dashed white}
+#bench .signalScope .chart{position:relative}
+#bench .signalScope summary{border:0}
+`))
+let items=Array.from(groups.values()).sort((a,b)=>b.faults-a.faults||b.changes.size-a.changes.size||b.points.length-a.points.length)
+let min=Infinity,max=-Infinity
+for(let g of items){min=Math.min(min,g.first);max=Math.max(max,g.last)}
+if(max===min){max+=1}
+let colors=['#51e6df','#ffce75','#b3a0ff','#83ceff','#f893ca','#adf084']
+let state=trace.scope
+if(!state||state.key!==key){
+let tracks=[]
+for(let g of items.filter(q=>q.points.length).slice(0,3)){
+for(let i of [...g.changes].slice(0,2))if(tracks.length<5)tracks.push({k:g.k,i})
+if((g.points.length>1||!g.width)&&tracks.length<6)tracks.push({k:g.k,i:-1})
+if(!g.changes.size&&g.width&&tracks.length<6)tracks.push({k:g.k,i:0})}
+state=trace.scope={key,tracks,a:min,b:max,cursor:issues.length?events[issues[0][0]].t:max,ref:null,issue:0}
+}
+let S=state,tracks=S.tracks,W=0,Ht=0,left=62,right=16,dx=1,range=1,cache=new Map()
+const label=t=>t.k.trim()+' / '+(t.spec?t.spec.name:t.i<0?'Δt ms':'B'+t.i)
+const fmt=v=>v==null?'—':String(+v.toFixed(5))
+const button=(p,s,fn)=>{let b=E('button',tr(s));b.onclick=fn;p.append(b);return b}
+function nearest(a,t){let l=0,h=a.length;while(l<h){let m=(l+h)>>1;if(a[m].t<=t)l=m+1;else h=m}return l-1}
+function val(t,e,j){
+if(!e)return null
+if(!t.spec)return t.i<0?(j?+(e.t-groups.get(t.k).points[j-1].t).toFixed(5):null):e.data[t.i]??null
+let {bits,signed,f,o}=t.spec,x=0
+for(let k of bits){if(k>=e.data.length*8)return null;x=x*2+((e.data[k>>3]>>(k%8))&1)}
+if(signed&&x>=2**(bits.length-1))x-=2**bits.length
+return x*f+o}
+function getData(t){
+if(cache.has(t))return cache.get(t)
+let a=groups.get(t.k).points,d=new Float64Array(a.length)
+for(let i=0;i<a.length;i++)d[i]=val(t,a[i],i)??NaN
+cache.set(t,d);return d}
+const x=t=>left+(t-S.a)*dx/range
+let cursor=E('div'),ref=E('div'),legendValues=[]
+cursor.className=ref.className='rail';ref.style.borderColor='#ffce75'
+chart.className='chart';chart.append(canvas,cursor,ref)
+legend.className='channels';read.className='readout';controls.className='pick'
+root.append(E('small','GRAPHICS  /  '+tr('信号变化|信号波形|Signal history')),bar,chart,read,legend,note,controls)
+log.out.append(root)
+let hint=E('p',tr('各轨独立纵轴。B0 为第一个字节，阶梯线保持上次有效值，红线为日志错误，橙线为间隔告警。点击设 A，移动看 B，拖动放大。|各軸は独立。B0 は先頭バイト。直近値を保持し赤はエラー、橙は間隔警告。クリックで A、移動で B、ドラッグで拡大。|Independent scales. B0 is the first byte. Steps hold the last valid sample. Red marks errors, amber marks gaps. Click for A, move for B, drag to zoom.'))
+root.append(hint)
+function values(){
+for(let [line,v] of [[cursor,S.cursor],[ref,S.ref]]){
+line.hidden=v==null||v<S.a||v>S.b;line.style.left=x(v)+'px'}
+read.textContent=(S.ref==null?'':'A '+fmt(S.ref)+' ms   ·   Δ '+fmt(S.cursor-S.ref)+' ms   ·   ')+'B '+fmt(S.cursor)+' ms'
+tracks.forEach((t,i)=>{let a=groups.get(t.k).points,j=nearest(a,S.cursor),v=val(t,a[j],j),k=nearest(a,S.ref),u=val(t,a[k],k)
+legendValues[i].textContent=label(t)+'  '+fmt(v)+(v!=null&&!t.spec&&t.i>=0?' (0x'+H(v)+')':'')+(S.ref!=null&&u!=null&&v!=null?'  Δ '+fmt(v-u):'')+'  ×'})}
+function draw(){
+W=chart.clientWidth;if(!W)return
+Ht=Math.max(1,tracks.length)*100+52
+let r=Math.min(2,window.devicePixelRatio||1)
+canvas.style.height=Ht+'px';canvas.width=Math.round(W*r);canvas.height=Math.round(Ht*r)
+let ctx=canvas.getContext('2d');ctx.scale(r,r);ctx.font='11px monospace'
+left=W<420?45:66;dx=W-left-right;range=S.b-S.a
+function line(x1,y1,x2,y2,color){ctx.beginPath();ctx.strokeStyle=color;ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
+const steps=Math.max(1,Math.floor(dx/115))
+for(let i=0;i<=steps;i++){let xx=left+dx*i/steps
+line(xx,10,xx,Ht-30,'#203b50');ctx.fillStyle='#a4bdd0';ctx.textAlign=i===0?'left':i===steps?'right':'center';ctx.fillText(fmt(S.a+range*i/steps)+' ms',xx,Ht-10,Math.max(54,dx/steps-3))}
+tracks.forEach((t,i)=>{
+let g=groups.get(t.k),a=g.points,d=getData(t),from=Math.max(0,nearest(a,S.a)),to=nearest(a,S.b),lo=Infinity,hi=-Infinity,y0=36+i*100,bottom=y0+58
+for(let j=from;j<=to;j++)if(isFinite(d[j])){lo=Math.min(lo,d[j]);hi=Math.max(hi,d[j])}
+ctx.fillStyle=colors[i];ctx.textAlign='left';ctx.fillText(label(t),left,y0-10,dx)
+for(let yy of [bottom,y0,(bottom+y0)/2])line(left,yy,W-right,yy,'#163447')
+if(!isFinite(lo)){ctx.fillText('—',left,y0+25);return}
+ctx.textAlign='right';ctx.fillStyle='#b3ccdc'
+ctx.fillText(fmt(hi),left-6,hi===lo?y0+33:y0+4,left-8)
+if(hi!==lo)ctx.fillText(fmt(lo),left-6,bottom+4,left-8)
+let y=v=>hi===lo?y0+29:bottom-(v-lo)/(hi-lo)*58
+ctx.beginPath();ctx.strokeStyle=colors[i];ctx.lineWidth=1.65
+let last=-1
+for(let j=from;j<=to;j++){
+let xx=Math.max(left,x(a[j].t))
+if(last>=0)ctx.lineTo(xx,y(d[last]))
+if(!isFinite(d[j])){last=-1;continue}
+if(last<0)ctx.moveTo(xx,y(d[j]));else ctx.lineTo(xx,y(d[j]))
+last=j}
+if(last>=0)ctx.lineTo(W-right,y(d[last]));ctx.stroke();ctx.lineWidth=1
+if(to-from<150){ctx.fillStyle=colors[i];for(let j=from;j<=to;j++)if(isFinite(d[j])&&a[j].t>=S.a)ctx.fillRect(x(a[j].t)-2,y(d[j])-2,4,4)}
+})
+if(!tracks.length){ctx.fillStyle='#e9c482';ctx.textAlign='left';ctx.fillText('EVENTS  /  '+issues.length,left,62)}
+let seen=new Set()
+for(let [j] of issues){let e=events[j],xx=x(e.t),k=Math.round(xx)+'/'+!!e.err
+if(xx<left||xx>W-right||seen.has(k))continue
+seen.add(k);let color=e.err?'#ff696f':'#ffae42';line(xx,8,xx,Ht-30,color);ctx.fillStyle=color;ctx.fillRect(xx-3,4,6,6)}
+values()}
+function windowAt(a,b){
+let w=Math.min(max-min,Math.max(Math.min(.00001,max-min),b-a));S.a=Math.max(min,Math.min(max-w,a));S.b=S.a+w;draw()}
+function zoom(z){let m=S.cursor>=S.a&&S.cursor<=S.b?S.cursor:(S.a+S.b)/2,h=(S.b-S.a)*z/2;windowAt(m-h,m+h)}
+function list(){
+legend.replaceChildren();legendValues=tracks.map((t,i)=>{
+let b=button(legend,'×',()=>{tracks.splice(i,1);cache.delete(t);list()});b.style.color=colors[i];return b})
+draw()}
+function addTrack(t){
+if(tracks.length>=6){note.textContent=tr('最多六轨，先点 × 移除一轨。|最大6本。× で削除してください。|Six tracks maximum. Remove one with ×.');return}
+note.textContent='';tracks.push(t);list()}
+function point(ev){return S.a+Math.max(0,Math.min(1,(ev.clientX-canvas.getBoundingClientRect().left-left)/dx))*range}
+let anchor=null
+canvas.onpointerdown=e=>{anchor=point(e);canvas.setPointerCapture(e.pointerId)}
+canvas.onpointermove=e=>{S.cursor=point(e);values()}
+canvas.onpointercancel=()=>anchor=null
+canvas.onpointerup=e=>{if(anchor==null)return
+S.cursor=point(e);if(Math.abs(S.cursor-anchor)*dx/range>7)windowAt(Math.min(anchor,S.cursor),Math.max(anchor,S.cursor))
+else{S.ref=S.cursor;values()}anchor=null}
+button(bar,'＋',()=>zoom(.5));button(bar,'−',()=>zoom(2))
+button(bar,'全程|全体|Fit',()=>windowAt(min,max))
+button(bar,'清除 A|A 解除|Clear A',()=>{S.ref=null;values()})
+note.className='focus'
+function focus(j){
+let e=events[j];S.cursor=e.t
+let g=groups.get(e.bus+' '+e.id+' '+e.dir),pts=g?.points||[],k=nearest(pts,e.t)
+let unit=pts.length>1?(pts.at(-1).t-pts[0].t)/(pts.length-1):(max-min)/30
+let half=Math.max(0.001,unit*4)
+windowAt(e.t-half,e.t+half)
+note.textContent='#'+j+'   '+fmt(e.t)+' ms · '+e.bus+' '+e.id+'   '+(e.err||'Δt')
+if(rowsReady())inspect(j)}
+function rowsReady(){return !+mode.value||issues.length>0}
+if(issues.length){
+function navIssue(i){S.issue=(i+issues.length)%issues.length;focus(issues[S.issue][0])}
+button(bar,'◀',()=>navIssue(S.issue-1))
+button(bar,tr('定位异常|異常へ|Focus alert')+' × '+issues.length,()=>navIssue(S.issue))
+button(bar,'▶',()=>navIssue(S.issue+1))}
+let valid=items.filter(g=>g.points.length)
+for(let g of valid)picker.add(new Option(g.k,g.k))
+function choices(){let g=groups.get(picker.value);source.replaceChildren()
+if(!g)return
+for(let i=0;i<g.width;i++)source.add(new Option('B'+i+(g.changes.has(i)?' •':''),i))
+source.add(new Option('Δt ms',-1))}
+picker.onchange=choices;choices()
+if(valid.length){
+picker.setAttribute('aria-label','Bus ID');source.setAttribute('aria-label','Byte')
+controls.append(picker,source)
+button(controls,'＋ 添加轨道|＋ 追加|＋ Add track',()=>{if(!tracks.some(t=>t.k===picker.value&&t.i===+source.value))addTrack({k:picker.value,i:+source.value})})
+let custom=E('details'),fields=E('div');fields.className='pick'
+custom.append(E('summary',tr('自定义信号 · 位段与物理值|信号設定・物理値|Custom signal · bit field and scaling')),fields);root.append(custom)
+function input(title,v,type='number'){let l=E('label',tr(title)),x=E('input');x.type=type;x.value=v;x.step='any';l.append(x);fields.append(l);return x}
+let name=input('信号名 / 单位|信号名 / 単位|Name / unit','Signal','text'),start=input('起始位|開始ビット|Start bit',0),length=input('长度|長さ|Length',8),f=input('系数|係数|Factor',1),o=input('偏移|オフセット|Offset',0),encoding=E('select')
+for(let s of ['Intel U','Intel S','Motorola U','Motorola S'])encoding.add(new Option(s))
+fields.append(encoding)
+custom.append(E('p',tr('使用上方选中的通道和 ID。DBC 位编号，U 无符号，S 有符号，最多 32 位。|上で選択中の ID、DBC ビット番号、U 符号なし・S 符号あり、最大32ビット。|Uses selected bus/ID and DBC bit numbering. U unsigned, S signed. Up to 32 bits.')))
+button(custom,'＋ 绘制|＋ 描画|＋ Plot',()=>{
+let k=+start.value,n=+length.value,m=encoding.selectedIndex>=2,bits=[]
+let ok=[start,length,f,o].every(x=>x.value!==''&&isFinite(+x.value))&&Number.isInteger(n)&&n>=1&&n<=32&&Number.isInteger(k)
+if(ok)for(let j=0;j<n;j++){if(k<0||k>=groups.get(picker.value).width*8){ok=false;break}bits.push(k);k=m?(k%8?k-1:k+15):k+1}
+if(!ok){note.textContent=tr('检查位范围与系数|ビット範囲と係数を確認|Check bit range and scaling');return}
+addTrack({k:picker.value,spec:{bits:m?bits:bits.reverse(),signed:encoding.selectedIndex%2,f:+f.value,o:+o.value,name:name.value.slice(0,45)}})})}
+list()
+let observer=new ResizeObserver(()=>{if(!root.isConnected)observer.disconnect();else if(chart.clientWidth!==W)draw()});observer.observe(chart)
+trace.dispose=()=>observer.disconnect()
+return j=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j);root.scrollIntoView({block:'center'})}}
+
+
 let trace=null
 function present(){
 if(!trace)bad('请选择文件或载入示例|ファイルまたは例を選択|Select a file or load the demo')
 let {events,skip}=trace,L=number(limit),s=id.value.trim().replace(/^0x/i,'').toUpperCase(),ch=bus.value.trim().toUpperCase(),pg=number(page)
 if(L<0||pg<1||!Number.isInteger(pg)||s&&!/^[\dA-F]+X?$/.test(s))bad()
-let stats=new Map(),prev=new Map(),rows=[],issues=[],errors=0,gaps=0
+trace.dispose?.();let groups=new Map(),stats=new Map(),prev=new Map(),rows=[],issues=[],errors=0,gaps=0
 events.forEach((a,i)=>{
 let key=a.bus+' '+a.id+' '+a.dir,dt='',issue=a.err
 if(!issue){if(prev.has(key))dt=+(a.t-prev.get(key)).toFixed(5);prev.set(key,a.t)}
 if(ch&&ch!==a.bus||s&&s.replace(/^0+(?=.)/,'')!==a.id.toUpperCase().replace(/^0+(?=.)/,''))return
+let g=groups.get(key)
+if(!g){g={k:key,points:[],first:a.t,last:a.t,changes:new Set(),width:0,faults:0};groups.set(key,g)}
+g.last=a.t
+if(issue)g.faults++
+else{let prior=g.points.at(-1);g.points.push(a);g.width=Math.max(g.width,a.data.length)
+if(prior)for(let u=0;u<a.data.length;u++)if(prior.data[u]!==a.data[u])g.changes.add(u)}
 let stat=stats.get(key)
 if(!stat){stat=[a.bus,a.id,a.dir,0,0,null,null];stats.set(key,stat)}
 if(issue)stat[4]++
@@ -271,6 +455,8 @@ else if(L&&dt>L){gaps++;issue='⚠ Δt'}
 if(issue)issues.push([i,a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue])
 if(!+mode.value||issue)rows.push([i,dt,issue])})
 log.msg(tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+'  ·  Δt > '+L+' ms × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
+if(!events.length)log.msg(tr('未解析到支持的帧。请检查格式或导出十六进制 ASC。|対応フレームなし。形式を確認してください。|No supported frames. Verify the format or export hex ASC.'),true)
+let graph=mountScope(events,issues,groups,ch+'/'+s+'/'+L,j=>show(j))
 log.out.append(E('p',tr('Δt 按通道、ID、方向比较相邻有效帧。超时仅作线索，按实际调度设置。点击定位查看全总线上下文。|Δt は同一チャネル・ID・方向の正常フレーム間隔。超過は参考値。前後の全チャネルを確認できます。|Δt compares valid frames by channel, ID and direction. Set limits per schedule. Gaps are clues only. Inspect nearby traffic across channels.')))
 if(stats.size){log.out.append(E('h4',tr('通道与 ID 统计 · 不受仅异常开关影响|チャネルと ID 別集計・異常のみの設定を除く|Channel and ID summary · includes normal traffic')))
 log.table(['Bus','ID','Dir','Frames','Errors','Min ms','Max ms'],[...stats.values()].map(r=>r.map(x=>x??'–')),true)}
@@ -279,10 +465,10 @@ if(issues.length)log.out.append(E('h4',tr('异常列表|異常一覧|Alerts')))
 if(issues.length)log.table(['#','ms','Bus','ID','Dir','Δ ms','Event'],issues,true)
 const detail=E('div');log.out.append(detail)
 function show(j){detail.replaceChildren(E('h4',tr('事件前后 ± 5 帧|前後 5 フレーム|Context ± 5 frames')))
-for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],x=E('div',(k===j?'▶ ':'')+a.t.toFixed(5)+' ms  '+a.bus+' '+a.id+' '+a.dir+' '+a.err+' '+hexdata(a.data));x.style.cssText='font:14px/1.8 monospace;color:'+(k===j?'#ffc484':'#bcdbed');detail.append(x)}}
+for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],x=E('div',(k===j?'▶ ':'')+a.t.toFixed(5)+' ms  '+a.bus+' '+a.id+' '+a.dir+' '+a.err+' '+hexdata(a.data));x.style.cssText='overflow-wrap:anywhere;font:14px/1.8 monospace;color:'+(k===j?'#ffc484':'#bcdbed');detail.append(x)}}
 if(issues.length){
 show(issues[0][0]);let table=log.out.querySelectorAll('table')[1]
-issues.slice(0,150).forEach(([j],i)=>{let btn=E('button','#'+j);btn.onclick=()=>{show(j);detail.scrollIntoView({block:'center'})};table.rows[i+1].cells[0].replaceChildren(btn)})}
+issues.slice(0,150).forEach(([j],i)=>{let btn=E('button','#'+j);btn.onclick=()=>graph(j);table.rows[i+1].cells[0].replaceChildren(btn)})}
 let total=Math.ceil(rows.length/100)
 pg=Math.min(total,pg);page.value=pg
 log.out.append(E('p',pg+' / '+total))
@@ -292,17 +478,26 @@ let a=events[j],b=E('button','#'+j),send=E('button','→ CAN')
 b.onclick=()=>{show(j);detail.scrollIntoView({block:'center'})}
 send.onclick=()=>{raw.value=hexdata(a.data);decode();select(ci);c.p.scrollIntoView()}
 return [a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue+' '+hexdata(a.data),b,a.data.length&&a.bus.startsWith('CAN')?send:'']}))}
+const demoWave=log.action('波形示例|波形デモ|Wave demo',()=>{
+trace?.dispose?.();file.value='';reset();limit.value=15
+let events=[]
+for(let i=0;i<=300;i++){
+let t=i*10
+events.push({t,bus:'LIN1',id:'22',dir:'',err:'',data:[Math.round(120+90*Math.sin(i/17)),i%80<40?0:128]})
+events.push({t:t+3,bus:'LIN1',id:'32',dir:'',err:i===105||i===209?'LIN RX ERROR':'',data:[Math.round(150+55*Math.sin(i/28)),Math.floor(i/5)%16]})}
+trace={events,skip:new Map()};present()})
 let refresh=log.run(present)
 function reset(){id.value=bus.value='';mode.value=0;page.value=1;limit.value=0}
-file.onchange=log.run(async current=>{trace=null;reset();if(!file.files.length)return
-log.msg(tr('读取中…|読込中…|Reading…'));let t=await parse(file.files[0]);if(current()){trace=t;refresh()}})
+file.onchange=log.run(async current=>{trace?.dispose?.();trace=null;reset();if(!file.files.length)return
+log.msg(tr('读取中…|読込中…|Reading…'));let t=await parse(file.files[0]);if(current()){trace=t;refresh();log.out.querySelector('.signalScope')?.scrollIntoView({block:'start'})}})
 for(let x of [id,bus,limit,mode,page])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
 log.action('筛选|適用|Apply',present)
 log.action('载入故障示例|異常例|Demo trace',async current=>{
-file.value='';reset();limit.value=15
+trace?.dispose?.();file.value='';reset();limit.value=15
 let t=await parse(new File(['0.000 1 123 Rx d 2 01 02\n0.010 1 123 Rx d 2 02 02\n0.012 1 ErrorFrame\n0.039 1 123 Rx d 2 04 02'], 'test.asc'))
 if(current()){trace=t;present()}})
-log.action('清空|消去|Clear',()=>{trace=null;file.value='';reset()})
+log.action('清空|消去|Clear',()=>{trace?.dispose?.();trace=null;file.value='';reset()})
+if(new URLSearchParams(location.search).get("demo")==="wave")demoWave.click()
 let st=panel('C 结构体|C 構造体|C layout','固定宽度整数、float、double 和一维数组。自然对齐取类型大小与 Pack 的较小值。橙色为填充。以目标 ABI 为准。|固定幅整数・float・double・一次元配列。型サイズと Pack の小さい方に整列。橙はパディング。実機 ABI を確認。|Fixed-width integers, float, double and 1D arrays. Alignment = min(type size, pack). Orange is padding. Verify the target ABI.')
 let decl=st.field('C','uint8_t mode;\nuint32_t timer;\nuint16_t adc[2];\nuint8_t flag;','area',true),pack=st.field('Pack',0,['8','4','2','1'])
 st.form.oninput=st.run(()=>{
