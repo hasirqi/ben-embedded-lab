@@ -285,6 +285,7 @@ let min=Infinity,max=-Infinity
 for(let g of items){min=Math.min(min,g.first);max=Math.max(max,g.last)}
 if(max===min){max+=1}
 let colors=['#51e6df','#ffce75','#b3a0ff','#83ceff','#f893ca','#adf084']
+let {matches,missing}=matchDefs(items)
 let state=trace.scope
 if(!state||state.key!==key){
 let tracks=[]
@@ -292,15 +293,16 @@ for(let g of items.filter(q=>q.points.length).slice(0,3)){
 for(let i of [...g.changes].slice(0,2))if(tracks.length<5)tracks.push({k:g.k,i})
 if((g.points.length>1||!g.width)&&tracks.length<6)tracks.push({k:g.k,i:-1})
 if(!g.changes.size&&g.width&&tracks.length<6)tracks.push({k:g.k,i:0})}
-state=trace.scope={key,tracks,a:min,b:max,cursor:issues.length?events[issues[0][0]].t:max,ref:null,issue:0}
+state=trace.scope={key,rawTracks:tracks.slice(),tracks:matches.length?matches.slice(0,6):tracks,a:min,b:max,cursor:issues.length?events[issues[0][0]].t:max,ref:null,issue:0}
 }
 let S=state,tracks=S.tracks,W=0,Ht=0,left=62,right=16,dx=1,range=1,cache=new Map()
-const label=t=>t.k.trim()+' / '+(t.spec?t.spec.name:t.i<0?'Δt ms':'B'+t.i)
+const label=t=>t.k.trim()+' / '+(t.def?(t.def.fault?'⚑ ':'')+t.def.name+(t.def.unit?' ['+t.def.unit+']':''):t.spec?t.spec.name:t.i<0?'Δt ms':'B'+t.i)
 const fmt=v=>v==null?'—':String(+v.toFixed(5))
 const button=(p,s,fn)=>{let b=E('button',tr(s));b.onclick=fn;p.append(b);return b}
 function nearest(a,t){let l=0,h=a.length;while(l<h){let m=(l+h)>>1;if(a[m].t<=t)l=m+1;else h=m}return l-1}
 function val(t,e,j){
 if(!e)return null
+if(t.def)return e.data.length===t.dlc?physical(t.def,codeOf(t.def,e)):null
 if(!t.spec)return t.i<0?(j?+(e.t-groups.get(t.k).points[j-1].t).toFixed(5):null):e.data[t.i]??null
 let {bits,signed,f,o}=t.spec,x=0
 for(let k of bits){if(k>=e.data.length*8)return null;x=x*2+((e.data[k>>3]>>(k%8))&1)}
@@ -318,6 +320,23 @@ chart.className='chart';chart.append(canvas,cursor,ref)
 legend.className='channels';read.className='readout';controls.className='pick'
 root.append(E('small','GRAPHICS  /  '+tr('信号变化|信号波形|Signal history')),bar,chart,read,legend,note,controls)
 log.out.append(root)
+let report=E('div');report.className='readout'
+report.textContent=trace.demo?tr('演示数据 · 不加载项目数据库|デモ・DB 未使用|Demo · databases bypassed'):matches.length?tr('匹配信号 |一致した信号 |Matched signals ')+matches.length+' · '+tr('⚑ 按名称提示故障类信号，非故障判定。单位以数据库为准。|⚑ 名称から抽出した異常関連信号。故障判定ではありません。単位は DB 参照。|⚑ marks fault-related names, not confirmed faults. Units from database.') :tr('原始数据 · 未匹配信号定义|生データ・定義なし|Raw data · no matching definitions')
+if(missing)report.textContent+=' · DLC ≠ DB × '+missing
+root.insertBefore(report,bar)
+if(matches.length){
+button(bar,'信号优先|信号優先|Signals',()=>{tracks=S.tracks=matches.slice(0,6);cache.clear();list()})
+button(bar,'原始字节|生バイト|Raw bytes',()=>{tracks=S.tracks=S.rawTracks.slice();cache.clear();list()})}
+let rail=E('div'),slider=E('input'),spanText=E('div')
+rail.style.cssText='display:flex;align-items:center;gap:8px'
+slider.type='range';slider.min=0;slider.max=100000;slider.step=1;slider.value=0
+slider.setAttribute('aria-label',tr('左右滚动时间轴|時間軸スクロール|Pan timeline'))
+slider.style.cssText='min-width:0;flex:1;accent-color:#51e6df;padding:0;cursor:ew-resize'
+function pan(r){let w=S.b-S.a;if(w>=max-min-1e-9){w/=2;let d=r>0?max-w:min;windowAt(d,d+w);return}let d=S.a+w*r;windowAt(d,d+w)}
+button(rail,'←',()=>pan(-.5));rail.append(slider);button(rail,'→',()=>pan(.5))
+slider.oninput=()=>{let w=S.b-S.a,d=min+(max-min-w)*(+slider.value/100000);windowAt(d,d+w)}
+spanText.style.cssText='font:12px monospace;color:#aac0d4'
+chart.after(rail,spanText)
 let hint=E('p',tr('各轨独立纵轴。B0 为第一个字节，阶梯线保持上次有效值，红线为日志错误，橙线为间隔告警。点击设 A，移动看 B，拖动放大。|各軸は独立。B0 は先頭バイト。直近値を保持し赤はエラー、橙は間隔警告。クリックで A、移動で B、ドラッグで拡大。|Independent scales. B0 is the first byte. Steps hold the last valid sample. Red marks errors, amber marks gaps. Click for A, move for B, drag to zoom.'))
 root.append(hint)
 function values(){
@@ -325,8 +344,13 @@ for(let [line,v] of [[cursor,S.cursor],[ref,S.ref]]){
 line.hidden=v==null||v<S.a||v>S.b;line.style.left=x(v)+'px'}
 read.textContent=(S.ref==null?'':'A '+fmt(S.ref)+' ms   ·   Δ '+fmt(S.cursor-S.ref)+' ms   ·   ')+'B '+fmt(S.cursor)+' ms'
 tracks.forEach((t,i)=>{let a=groups.get(t.k).points,j=nearest(a,S.cursor),v=val(t,a[j],j),k=nearest(a,S.ref),u=val(t,a[k],k)
-legendValues[i].textContent=label(t)+'  '+fmt(v)+(v!=null&&!t.spec&&t.i>=0?' (0x'+H(v)+')':'')+(S.ref!=null&&u!=null&&v!=null?'  Δ '+fmt(v-u):'')+'  ×'})}
+let code=t.def&&a[j]?.data.length===t.dlc?codeOf(t.def,a[j]):null,stateName=t.def?.states.get(code)
+legendValues[i].textContent=label(t)+'  '+(stateName!=null?stateName+' ('+code+')':(v==null&&code!=null?'RAW '+code:fmt(v)+(v!=null&&t.def?.unit?' '+t.def.unit:'')))+(v!=null&&!t.spec&&t.i>=0?' (0x'+H(v)+')':'')+(S.ref!=null&&u!=null&&v!=null?'  Δ '+fmt(v-u):'')+'  ×'})}
 function draw(){
+let room=max-min-(S.b-S.a)
+slider.disabled=room<=1e-9
+slider.value=slider.disabled?0:Math.round((S.a-min)*100000/room)
+spanText.textContent=fmt(S.a)+' — '+fmt(S.b)+' ms · '+(slider.disabled?tr('全程 · 点击 ＋ 或拖动放大后可左右滚动|全体・＋ またはドラッグで拡大後にスクロール|Full range · zoom with + or drag to enable scrolling'):tr('左右滚动|横スクロール|Pan timeline'))
 W=chart.clientWidth;if(!W)return
 Ht=Math.max(1,tracks.length)*100+52
 let r=Math.min(2,window.devicePixelRatio||1)
@@ -365,7 +389,7 @@ if(xx<left||xx>W-right||seen.has(k))continue
 seen.add(k);let color=e.err?'#ff696f':'#ffae42';line(xx,8,xx,Ht-30,color);ctx.fillStyle=color;ctx.fillRect(xx-3,4,6,6)}
 values()}
 function windowAt(a,b){
-let w=Math.min(max-min,Math.max(Math.min(.00001,max-min),b-a));S.a=Math.max(min,Math.min(max-w,a));S.b=S.a+w;draw()}
+let w=Math.min(max-min,Math.max(Math.min(.00001,max-min),b-a));S.a=Math.max(min,Math.min(max-w,a));S.b=S.a+w;if(S.cursor<S.a||S.cursor>S.b)S.cursor=(S.a+S.b)/2;draw()}
 function zoom(z){let m=S.cursor>=S.a&&S.cursor<=S.b?S.cursor:(S.a+S.b)/2,h=(S.b-S.a)*z/2;windowAt(m-h,m+h)}
 function list(){
 legend.replaceChildren();legendValues=tracks.map((t,i)=>{
@@ -401,16 +425,19 @@ button(bar,'◀',()=>navIssue(S.issue-1))
 button(bar,tr('定位异常|異常へ|Focus alert')+' × '+issues.length,()=>navIssue(S.issue))
 button(bar,'▶',()=>navIssue(S.issue+1))}
 let valid=items.filter(g=>g.points.length)
-for(let g of valid)picker.add(new Option(g.k,g.k))
+for(let g of valid)picker.add(new Option(g.k+(g.frame?' · '+g.frame:''),g.k))
 function choices(){let g=groups.get(picker.value);source.replaceChildren()
 if(!g)return
+g.defs.forEach((t,i)=>source.add(new Option((t.changed?'● ':'')+(t.def.fault?'⚑ ':'')+t.def.name+(t.def.unit?' ['+t.def.unit+']':''),'s'+i)))
 for(let i=0;i<g.width;i++)source.add(new Option('B'+i+(g.changes.has(i)?' •':''),i))
 source.add(new Option('Δt ms',-1))}
 picker.onchange=choices;choices()
 if(valid.length){
 picker.setAttribute('aria-label','Bus ID');source.setAttribute('aria-label','Byte')
 controls.append(picker,source)
-button(controls,'＋ 添加轨道|＋ 追加|＋ Add track',()=>{if(!tracks.some(t=>t.k===picker.value&&t.i===+source.value))addTrack({k:picker.value,i:+source.value})})
+button(controls,'＋ 添加轨道|＋ 追加|＋ Add track',()=>{if(source.value.startsWith('s')){let t=groups.get(picker.value).defs[+source.value.slice(1)]
+if(!tracks.some(x=>x.k===t.k&&x.def===t.def))addTrack(t);return}
+if(!tracks.some(t=>t.k===picker.value&&t.i===+source.value))addTrack({k:picker.value,i:+source.value})})
 let custom=E('details'),fields=E('div');fields.className='pick'
 custom.append(E('summary',tr('自定义信号 · 位段与物理值|信号設定・物理値|Custom signal · bit field and scaling')),fields);root.append(custom)
 function input(title,v,type='number'){let l=E('label',tr(title)),x=E('input');x.type=type;x.value=v;x.step='any';l.append(x);fields.append(l);return x}
@@ -428,6 +455,150 @@ list()
 let observer=new ResizeObserver(()=>{if(!root.isConnected)observer.disconnect();else if(chart.clientWidth!==W)draw()});observer.observe(chart)
 trace.dispose=()=>observer.disconnect()
 return j=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j);root.scrollIntoView({block:'center'})}}
+
+
+
+function parseDefs(text,kind){
+let frames=new Map(),skips=0,total=0
+function field(name,start,n,intel=true,signed=false,f=1,o=0,unit=''){
+if(!Number.isInteger(n)||n<1||n>53||!Number.isInteger(start)||![f,o].every(Number.isFinite))return null
+let bits=[]
+for(let i=0,k=start;i<n;i++){bits.push(k);k=intel?k+1:k%8?k-1:k+15}
+return {name,bits:intel?bits.reverse():bits,signed,f,o,unit,states:new Map(),ranges:[],fault:/error|fault|fail|fehler|malfunc|warn|(?:^|_)err|dtc|defect|故障|異常/i.test(name)}}
+function frame(id,name,len){
+if(frames.has(id))bad('同一 ID 对应多个帧，请核对数据库|ID 重複を確認|Duplicate frame ID')
+let g={id,name,len,signals:[]};frames.set(id,g);return g}
+function valid(g,d){return d&&d.bits.every(k=>k>=0&&k<g.len*8)}
+if(kind==='LIN'){
+text=text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,s=>s[0]==='"'?s:' ')
+function block(word){
+let m=new RegExp('\\b'+word+'\\s*\\{').exec(text);if(!m)return ''
+let i=m.index+m[0].length,l=1,q=false
+for(let j=i;j<text.length;j++){let b=text[j];if(b==='"'&&text[j-1]!=='\\')q=!q
+if(!q&&b==='{')l++;if(!q&&b==='}'&&!--l)return text.slice(i,j)}bad()}
+let widths=new Map(),types=new Map(),links=new Map()
+for(let [,name,w] of block('Signals').matchAll(/(\w+)\s*:\s*(0x[\da-f]+|\d+)\s*,/gi))widths.set(name,+w)
+for(let [,name,body] of block('Signal_encoding_types').matchAll(/(\w+)\s*\{([^{}]*)\}/g)){
+let states=new Map(),ranges=[],unsupported=false
+for(let line of body.split(';')){
+let [type,a,b,f,o,u]=line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(x=>x.trim().replace(/^"|"$/g,''))
+if(type==='logical_value'&&isFinite(+a))states.set(+a,b||String(a))
+else if(type==='physical_value'&&[a,b,f,o].every(x=>isFinite(+x)))ranges.push({a:+a,b:+b,f:+f,o:+o,u:u||''})
+else if(type)unsupported=true}
+types.set(name,{states,ranges,unsupported})}
+for(let [,type,names] of block('Signal_representation').matchAll(/(\w+)\s*:\s*([^;]+);/g))
+for(let n of names.split(','))links.set(n.trim(),type)
+for(let [,name,id,len,body] of block('Frames').matchAll(/(\w+)\s*:\s*(0x[\da-f]+|\d+)\s*,\s*\w+\s*,\s*(\d+)\s*\{([^{}]*)\}/gi)){
+let g=frame(H(+id),name,+len)
+for(let [,n,k] of body.matchAll(/(\w+)\s*,\s*(0x[\da-f]+|\d+)\s*;/gi)){
+let d=field(n,+k,widths.get(n)),enc=types.get(links.get(n))
+if(!valid(g,d)||enc?.unsupported||links.has(n)&&!enc){skips++;continue}
+if(enc){Object.assign(d,enc);let units=new Set(enc.ranges.map(x=>x.u));if(units.size>1){skips++;continue}d.unit=enc.ranges[0]?.u||''}
+g.signals.push(d)}}
+}else{
+let idOf=n=>H(n&0x1fffffff,3)+(n>2047?'x':'')
+let g,exclude=new Set()
+for(let line of text.split(/\r?\n/)){
+let m=line.match(/^\s*BO_\s+(\d+)\s+(\w+)\s*:\s*(\d+)/)
+if(m){g=m[2]==='VECTOR__INDEPENDENT_SIG_MSG'?null:frame(idOf(+m[1]),m[2],+m[3]);continue}
+if(g&&/^\s*SG_\s/.test(line)){
+let r=line.match(/^\s*SG_\s+(\w+)\s*(M|m\d+)?\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([^,]+),\s*([^)]+)\)\s*\[[^\]]*\]\s*"([^"]*)"/)
+if(!r){skips++;continue}
+let d=field(r[1],+r[3],+r[4],r[5]==='1',r[6]==='-',+r[7],+r[8],r[9])
+if(!valid(g,d)){skips++;continue}
+if(r[2]==='M')g.selector=d;else if(r[2])d.mux=+r[2].slice(1)
+g.signals.push(d)}
+let a=line.match(/^\s*(SIG_VALTYPE_|SG_MUL_VAL_)\s+(\d+)\s+(\w+)\s*:?\s*(.*)/)
+if(a&&(a[1]==='SG_MUL_VAL_'||!/^\s*0\s*;/.test(a[4])))exclude.add(idOf(+a[2])+'/'+a[3])
+let v=line.match(/^\s*VAL_\s+(\d+)\s+(\w+)\s+(.*)/)
+if(v){let d=frames.get(idOf(+v[1]))?.signals.find(x=>x.name===v[2])
+if(d)for(let [,n,t] of v[3].matchAll(/(-?\d+)\s+"([^"]*)"/g))d.states.set(+n,t)}}
+for(let g of frames.values()){
+g.signals=g.signals.filter(d=>{if(exclude.has(g.id+'/'+d.name)||d.mux!=null&&(!g.selector||exclude.has(g.id+'/'+g.selector.name))){skips++;return false}
+if(d.mux!=null)d.selector=g.selector;return true})}}
+for(let g of frames.values())total+=g.signals.length
+if(!total)bad('没有可解析的信号，原数据库保持不变|信号なし。既存の定義を維持|No supported signals. Existing database unchanged.')
+return {frames,skips,total,kind}}
+function bitsOf(d,e){
+let x=0
+for(let k of d.bits){if(k>=e.data.length*8)return null;x=x*2+((e.data[k>>3]>>(k%8))&1)}
+return d.signed&&x>=2**(d.bits.length-1)?x-2**d.bits.length:x}
+function codeOf(d,e){
+if(!e||d.selector&&bitsOf(d.selector,e)!==d.mux)return null
+return bitsOf(d,e)}
+function physical(d,x){
+if(x==null)return null
+if(d.ranges.length){let r=d.ranges.find(r=>r.a<=x&&x<=r.b)
+return r&&!d.states.has(x)?x*r.f+r.o:null}
+return x*d.f+d.o}
+const databases=new Map(),dbPanel=E('div'),dbList=E('div'),dbMessage=E('div'),dbInput=E('input'),dbChannel=E('input')
+dbInput.type='file';dbInput.accept='.ldf,.dbc';dbInput.multiple=true
+dbChannel.placeholder=tr('可选 · LIN1 / CAN1|任意 · LIN1 / CAN1|Optional · LIN1 / CAN1')
+dbInput.setAttribute('aria-label','LDF / DBC');dbChannel.setAttribute('aria-label','Database channel')
+dbPanel.style.cssText='border:1px solid #264858;border-radius:10px;padding:14px;margin:10px 0 20px'
+let grid=E('div');grid.className='fields';grid.append(dbInput,dbChannel)
+dbPanel.append(E('small','LDF / DBC  ·  LOCAL'),E('p',tr('导入后，读取日志即可自动绘图。通道可选，需在导入前填写。留空适用于同类总线。同一范围再次导入会替换。仅保存在此浏览器。|必要なら先にチャネルを指定。空欄は同種バス共通。同じ範囲への再読込で更新。このブラウザ内に保存。|Optionally set a channel before import. Blank applies to that bus type. Import again to replace. Stored in this browser only.')),grid,dbList,dbMessage)
+log.form.before(dbPanel)
+function dbRender(){
+dbList.replaceChildren()
+for(let [key,d] of databases){
+let row=E('div'),b=E('button',tr('移除|削除|Remove'))
+row.append(E('span',key+' · '+d.file+' · '+d.total+tr(' 个信号| 信号| signals')+(d.skips?' · '+tr('跳过 |除外 |skipped ')+d.skips:'')+'  '),b)
+b.onclick=async()=>{try{if(storeDB)await persist(key,null);databases.delete(key);dbMessage.textContent='';updateDB()}catch{dbMessage.textContent=tr('移除失败|削除失敗|Remove failed')}}
+dbList.append(row)}}
+function updateDB(){dbRender();if(trace){trace.scope=null;refresh()}}
+let storeDB
+function persist(key,value){return new Promise((ok,no)=>{
+if(!storeDB){no();return}
+let tx=storeDB.transaction('defs','readwrite'),s=tx.objectStore('defs')
+tx.oncomplete=ok;tx.onabort=no;tx.onerror=no
+if(value)s.put(value,key);else s.delete(key)})}
+const dbReady=new Promise((ok,no)=>{
+let r=indexedDB.open('ben.bus.definitions.v1',1)
+r.onupgradeneeded=()=>r.result.createObjectStore('defs')
+r.onerror=no;r.onblocked=no
+r.onsuccess=()=>{storeDB=r.result
+let cursor=storeDB.transaction('defs').objectStore('defs').openCursor()
+cursor.onerror=no;cursor.onsuccess=()=>{let c=cursor.result;if(c){databases.set(c.key,c.value);c.continue()}else{dbRender();ok()}}}
+}).catch(()=>{dbMessage.textContent=tr('浏览器禁止本地存储，仅本次有效|保存不可。この画面のみ有効|Storage unavailable. Session only.')})
+dbInput.onchange=async()=>{
+let files=[...dbInput.files],ch=dbChannel.value.trim().toUpperCase()
+dbInput.disabled=true;dbMessage.textContent=''
+await dbReady
+for(let f of files)try{
+let kind=/\.ldf$/i.test(f.name)?'LIN':/\.dbc$/i.test(f.name)?'CAN':''
+if(!kind||f.size>8388608||ch&&!new RegExp('^'+kind+'[0-9]+$').test(ch))bad('检查通道与文件类型，最大 8 MiB|チャネルと形式を確認。上限 8 MiB|Check channel and type. Max 8 MiB.')
+let buf=await f.arrayBuffer(),txt
+try{txt=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch{txt=new TextDecoder('windows-1252').decode(buf)}
+let db=parseDefs(txt,kind),k=ch||kind
+db.file=f.name
+if(storeDB)await persist(k,db)
+else dbMessage.textContent=tr('仅本次有效|今回のみ|Session only')
+databases.set(k,db)
+}catch(e){dbMessage.textContent+=' ⚠ '+f.name+' · '+e.message}
+dbInput.disabled=false;dbInput.value='';updateDB()}
+function matchDefs(items){
+let matches=[],missing=0
+for(let g of items){
+let [channel,id]=g.k.split(' '),db=trace.demo?trace.sample:(databases.get(channel)||databases.get(channel.replace(/\d+$/,''))),frame=db?.frames.get(id)
+g.defs=[]
+if(!frame||!g.points.length)continue
+if(!g.points.some(e=>e.data.length===frame.len)){missing++;continue}
+g.frame=frame.name
+for(let d of frame.signals){
+let last=null,changed=false,seen=false,active=false
+for(let e of g.points){
+if(e.data.length!==frame.len)continue
+let v=codeOf(d,e);if(v==null)continue
+if(seen&&last!==v)changed=true
+seen=true;last=v;if(d.fault&&v!==0)active=true
+if(changed&&(!d.fault||active))break}
+if(!seen)continue
+let rank=changed&&d.fault?5:changed?4:active?3:d.fault?2:1
+let track={k:g.k,def:d,dlc:frame.len,rank,changed}
+matches.push(track);g.defs.push(track)}
+g.defs.sort((a,b)=>b.rank-a.rank)}
+return {matches:matches.sort((a,b)=>b.rank-a.rank),missing}}
 
 
 let trace=null
@@ -484,18 +655,35 @@ let events=[]
 for(let i=0;i<=300;i++){
 let t=i*10
 events.push({t,bus:'LIN1',id:'22',dir:'',err:'',data:[Math.round(120+90*Math.sin(i/17)),i%80<40?0:128]})
-events.push({t:t+3,bus:'LIN1',id:'32',dir:'',err:i===105||i===209?'LIN RX ERROR':'',data:[Math.round(150+55*Math.sin(i/28)),Math.floor(i/5)%16]})}
-trace={events,skip:new Map()};present()})
+events.push({t:t+3,bus:'LIN1',id:'32',dir:'',err:i===105||i===209?'LIN RX ERROR':'',data:[Math.round(150+55*Math.sin(i/28)),Math.floor(i/5)%16+([106,107,210,211].includes(i)?128:0)]})}
+let sample=parseDefs(`Signals {
+ DriveTemp: 8,0,A,B;
+ Enable: 1,0,A,B;
+ Load: 8,0,B,A;
+ Counter: 4,0,B,A;
+ ResponseError: 1,0,B,A;
+}
+Frames {
+ Command: 0x22, A, 2 {DriveTemp,0; Enable,15;}
+ Status: 0x32, B, 2 {Load,0; Counter,8; ResponseError,15;}
+}
+Signal_encoding_types {
+ Temp { physical_value,0,255,0.5,-40,"°C"; }
+ Percent {physical_value,0,255,0.4,0,"%";}
+ Flag {logical_value,0,"OK"; logical_value,1,"Error";}
+}
+Signal_representation { Temp: DriveTemp; Percent: Load; Flag: ResponseError; }`,'LIN')
+trace={events,skip:new Map(),demo:true,sample};present()})
 let refresh=log.run(present)
 function reset(){id.value=bus.value='';mode.value=0;page.value=1;limit.value=0}
 file.onchange=log.run(async current=>{trace?.dispose?.();trace=null;reset();if(!file.files.length)return
-log.msg(tr('读取中…|読込中…|Reading…'));let t=await parse(file.files[0]);if(current()){trace=t;refresh();log.out.querySelector('.signalScope')?.scrollIntoView({block:'start'})}})
+log.msg(tr('读取中…|読込中…|Reading…'));let [t]=await Promise.all([parse(file.files[0]),dbReady]);if(current()){trace=t;refresh();log.out.querySelector('.signalScope')?.scrollIntoView({block:'start'})}})
 for(let x of [id,bus,limit,mode,page])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
 log.action('筛选|適用|Apply',present)
 log.action('载入故障示例|異常例|Demo trace',async current=>{
 trace?.dispose?.();file.value='';reset();limit.value=15
 let t=await parse(new File(['0.000 1 123 Rx d 2 01 02\n0.010 1 123 Rx d 2 02 02\n0.012 1 ErrorFrame\n0.039 1 123 Rx d 2 04 02'], 'test.asc'))
-if(current()){trace=t;present()}})
+if(current()){trace=t;trace.demo=true;present()}})
 log.action('清空|消去|Clear',()=>{trace?.dispose?.();trace=null;file.value='';reset()})
 if(new URLSearchParams(location.search).get("demo")==="wave")demoWave.click()
 let st=panel('C 结构体|C 構造体|C layout','固定宽度整数、float、double 和一维数组。自然对齐取类型大小与 Pack 的较小值。橙色为填充。以目标 ABI 为准。|固定幅整数・float・double・一次元配列。型サイズと Pack の小さい方に整列。橙はパディング。実機 ABI を確認。|Fixed-width integers, float, double and 1D arrays. Alignment = min(type size, pack). Orange is padding. Verify the target ABI.')
