@@ -51,7 +51,7 @@ const domains=["www.planttext.com","plantuml.com","mermaid.live","www.drawio.com
 domains.push(...["chatgpt.com","notebooklm.google.com","www.deepl.com/en/write","learn.microsoft.com/en-us/power-query/combine-files-overview","www.libreoffice.org/discover/calc/","pdfsam.org/pdfsam-basic","tools.pdf24.org/en/ocr-pdf","youglish.com","www.merriam-webster.com/dictionary/align","www.irodori.jpf.go.jp","www.gavo.t.u-tokyo.ac.jp/ojad","tenki.jp","transit.yahoo.co.jp","kakaku.com"])
 let pins=new Set(),cat=0,query='',byte=128
 try{pins=new Set(JSON.parse(localStorage.benPins||'[]'))}catch{}
-let activeTool=({canoe:6,can:7,layout:8,trace:9,excel:10})[new URLSearchParams(location.search).get('tool')]
+let activeTool=({canoe:6,can:7,layout:8,trace:9,excel:10,database:11})[new URLSearchParams(location.search).get('tool')]
 if(!Number.isInteger(activeTool))activeTool=0
 const drafts=[]
 function bench(box){
@@ -72,7 +72,7 @@ const nav=ui.querySelector('.miniNav'),panes=[],buttons=[]
 function add(title,pane){
 let j=panes.length,b=document.createElement('button')
 b.textContent=tr(title);b.onclick=()=>select(j);nav.append(b);buttons.push(b);ui.append(pane);panes.push(pane)}
-function select(j){activeTool=j;panes.forEach((p,i)=>{p.hidden=i!==j;buttons[i].setAttribute('aria-pressed',i===j)})}
+let onTool;function select(j){activeTool=j;onTool?.(j);panes.forEach((p,i)=>{p.hidden=i!==j;buttons[i].setAttribute('aria-pressed',i===j)})}
 add('位运算|ビット演算|Bits',byteBox)
 const check=(ok,msg)=>{if(!ok)throw Error(tr(msg))},fmt=x=>Number(x.toFixed(4)),hex=n=>'0x'+n.toString(16).toUpperCase().padStart(2,'0')
 function panel(title,hint,fields,calc){
@@ -567,12 +567,12 @@ return j=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j);root.scrol
 
 
 function parseDefs(text,kind){
-let frames=new Map(),skips=0,total=0
+let frames=new Map(),skips=0,total=0,schedules=[]
 function field(name,start,n,intel=true,signed=false,f=1,o=0,unit=''){
 if(!Number.isInteger(n)||n<1||n>53||!Number.isInteger(start)||![f,o].every(Number.isFinite))return null
 let bits=[]
 for(let i=0,k=start;i<n;i++){bits.push(k);k=intel?k+1:k%8?k-1:k+15}
-return {name,bits:intel?bits.reverse():bits,signed,f,o,unit,states:new Map(),ranges:[],fault:/error|fault|fail|fehler|malfunc|warn|(?:^|_)err|dtc|defect|故障|異常/i.test(name)}}
+return {name,start,intel,bits:intel?bits.reverse():bits,signed,f,o,unit,states:new Map(),ranges:[],fault:/error|fault|fail|fehler|malfunc|warn|(?:^|_)err|dtc|defect|故障|異常/i.test(name)}}
 function frame(id,name,len){
 if(frames.has(id))bad('同一 ID 对应多个帧，请核对数据库|ID 重複を確認|Duplicate frame ID')
 let g={id,name,len,signals:[]};frames.set(id,g);return g}
@@ -603,17 +603,37 @@ let d=field(n,+k,widths.get(n)),enc=types.get(links.get(n))
 if(!valid(g,d)||enc?.unsupported||links.has(n)&&!enc){skips++;continue}
 if(enc){Object.assign(d,enc);let units=new Set(enc.ranges.map(x=>x.u));if(units.size>1){skips++;continue}d.unit=enc.ranges[0]?.u||''}
 g.signals.push(d)}}
+
+const master=block('Nodes').match(/\bMaster\s*:\s*(\w+)/)?.[1]
+let receivers=new Map()
+for(let [,n,w,rx] of block('Signals').matchAll(/(\w+)\s*:\s*(\w+)\s*,\s*(?:\{[^}]*\}|[^,;]+)\s*,\s*\w+\s*,\s*([^;]+)/g))receivers.set(n,rx.trim())
+for(let [,n,id,tx] of block('Frames').matchAll(/(\w+)\s*:\s*(0x[\da-f]+|\d+)\s*,\s*(\w+)/gi)){
+let g=frames.get(H(+id));if(g){g.tx=tx;for(let d of g.signals)d.rx=receivers.get(d.name)}}
+for(let [,n,id,body] of block('Diagnostic_frames').matchAll(/(\w+)\s*:\s*(0x[\da-f]+|\d+)\s*\{([^{}]*)\}/gi)){
+let g=frame(H(+id),n,8);g.tx=+id===60?master:'—'
+for(let [,name,bit] of body.matchAll(/(\w+)\s*,\s*(0x[\da-f]+|\d+)\s*;/gi)){
+let d=field(name,+bit,8);if(valid(g,d))g.signals.push(d)}}
+for(let [,name,body] of block('Schedule_tables').matchAll(/(\w+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)){
+let slots=[],time=0,partial=false
+for(let item of body.split(';').map(s=>s.trim()).filter(Boolean)){
+let m=item.match(/^([\s\S]+?)\s+delay\s+(\d*\.?\d+)\s*ms$/i)
+if(!m||!(+m[2]>0)){partial=true;break}
+slots.push({name:m[1].trim(),at:time,delay:+m[2]});time=+(time+Number(m[2])).toFixed(8)}
+schedules.push({name,slots,time,partial})}
+
+
 }else{
 let idOf=n=>H(n&0x1fffffff,3)+(n>2047?'x':'')
 let g,exclude=new Set()
 for(let line of text.split(/\r?\n/)){
 let m=line.match(/^\s*BO_\s+(\d+)\s+(\w+)\s*:\s*(\d+)/)
-if(m){g=m[2]==='VECTOR__INDEPENDENT_SIG_MSG'?null:frame(idOf(+m[1]),m[2],+m[3]);continue}
+if(m){g=m[2]==='VECTOR__INDEPENDENT_SIG_MSG'?null:frame(idOf(+m[1]),m[2],+m[3]);if(g)g.tx=line.slice(m[0].length).trim();continue}
 if(g&&/^\s*SG_\s/.test(line)){
 let r=line.match(/^\s*SG_\s+(\w+)\s*(M|m\d+)?\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([^,]+),\s*([^)]+)\)\s*\[[^\]]*\]\s*"([^"]*)"/)
 if(!r){skips++;continue}
 let d=field(r[1],+r[3],+r[4],r[5]==='1',r[6]==='-',+r[7],+r[8],r[9])
 if(!valid(g,d)){skips++;continue}
+d.rx=line.slice(r[0].length).trim();d.bounds=r[0].match(/\[([^\]]*)\]/)?.[1]
 if(r[2]==='M')g.selector=d;else if(r[2])d.mux=+r[2].slice(1)
 g.signals.push(d)}
 let a=line.match(/^\s*(SIG_VALTYPE_|SG_MUL_VAL_)\s+(\d+)\s+(\w+)\s*:?\s*(.*)/)
@@ -621,12 +641,14 @@ if(a&&(a[1]==='SG_MUL_VAL_'||!/^\s*0\s*;/.test(a[4])))exclude.add(idOf(+a[2])+'/
 let v=line.match(/^\s*VAL_\s+(\d+)\s+(\w+)\s+(.*)/)
 if(v){let d=frames.get(idOf(+v[1]))?.signals.find(x=>x.name===v[2])
 if(d)for(let [,n,t] of v[3].matchAll(/(-?\d+)\s+"([^"]*)"/g))d.states.set(+n,t)}}
+for(let [,id,cycle] of text.matchAll(/^\s*BA_\s+"GenMsgCycleTime"\s+BO_\s+(\d+)\s+([\d.]+)\s*;/gm)){
+let g=frames.get(idOf(+id));if(g)g.cycle=+cycle}
 for(let g of frames.values()){
 g.signals=g.signals.filter(d=>{if(exclude.has(g.id+'/'+d.name)||d.mux!=null&&(!g.selector||exclude.has(g.id+'/'+g.selector.name))){skips++;return false}
 if(d.mux!=null)d.selector=g.selector;return true})}}
 for(let g of frames.values())total+=g.signals.length
 if(!total)bad('没有可解析的信号，原数据库保持不变|信号なし。既存の定義を維持|No supported signals. Existing database unchanged.')
-return {frames,skips,total,kind}}
+return {frames,skips,total,kind,schedules}}
 function bitsOf(d,e){
 let x=0
 for(let k of d.bits){if(k>=e.data.length*8)return null;x=x*2+((e.data[k>>3]>>(k%8))&1)}
@@ -645,9 +667,10 @@ dbChannel.placeholder=tr('可选 · LIN1 / CAN1|任意 · LIN1 / CAN1|Optional �
 dbInput.setAttribute('aria-label','LDF / DBC');dbChannel.setAttribute('aria-label','Database channel')
 dbPanel.style.cssText='border:1px solid #264858;border-radius:10px;padding:14px;margin:10px 0 20px'
 let grid=E('div');grid.className='fields';grid.append(dbInput,dbChannel)
-dbPanel.append(E('small','LDF / DBC  ·  LOCAL'),E('p',tr('导入后，读取日志即可自动绘图。通道可选，需在导入前填写。留空适用于同类总线。同一范围再次导入会替换。仅保存在此浏览器。|必要なら先にチャネルを指定。空欄は同種バス共通。同じ範囲への再読込で更新。このブラウザ内に保存。|Optionally set a channel before import. Blank applies to that bus type. Import again to replace. Stored in this browser only.')),grid,dbList,dbMessage)
+dbPanel.append(E('small','LDF / DBC  ·  LOCAL'),E('p',tr('可直接浏览数据库，或加载日志自动绘图。通道可选，请在导入前填写。留空适用于同类总线。同一范围再次导入会替换。仅保存在此浏览器。|必要なら先にチャネルを指定。空欄は同種バス共通。同じ範囲への再読込で更新。このブラウザ内に保存。|Optionally set a channel before import. Blank applies to that bus type. Import again to replace. Stored in this browser only.')),grid,dbList,dbMessage)
 log.form.before(dbPanel)
-function dbRender(){
+let updateExplorer;function dbRender(){
+updateExplorer?.()
 dbList.replaceChildren()
 for(let [key,d] of databases){
 let row=E('div'),b=E('button',tr('移除|削除|Remove'))
@@ -682,7 +705,7 @@ let db=parseDefs(txt,kind),k=ch||kind
 db.file=f.name
 if(storeDB)await persist(k,db)
 else dbMessage.textContent=tr('仅本次有效|今回のみ|Session only')
-databases.set(k,db)
+databases.set(k,db);dbPanel.dataset.latest=k
 }catch(e){dbMessage.textContent+=' ⚠ '+f.name+' · '+e.message}
 dbInput.disabled=false;dbInput.value='';updateDB()}
 function matchDefs(items){
@@ -871,6 +894,195 @@ if(!current())return
 let rows=[]
 for(let k of new Set([...a.keys(),...b.keys()]))if(a.get(k)!==b.get(k))rows.push([k,!a.has(k)?'+':!b.has(k)?'−':'Δ',a.get(k)??'',b.get(k)??''])
 xl.out.replaceChildren();xl.msg('Δ  '+rows.length);if(rows.length)xl.table(['Sheet!Cell','±','旧版|旧版|Before','新版|新版|After'],rows,true)})
+
+const xp=panel('数据库浏览器|データベース|Database explorer','直接打开 LDF 或 DBC，点击色块查看位置和换算。无需日志。|LDF・DBC の色付きビットから定義を確認。ログ不要。|Open an LDF or DBC and click colored bits to inspect the encoding. No log needed.')
+xp.p.classList.add('explorer')
+const tag=(parent,type,text,cls)=>{let x=E(type,text);if(cls)x.className=cls;parent.append(x);return x}
+const btn=(p,title,fn)=>{let b=tag(p,'button',title);b.onclick=fn;return b}
+let db,frame,currentSignal,tableIx=0,chunk=0,activeSlot=0
+const origin=xp.field('数据库|データベース|Database',0,[]),find=xp.field('搜索 · ID / 帧 / 信号|検索 · ID / フレーム / 信号|Search · ID / frame / signal','','search'),frames=xp.field('报文|フレーム|Frame',0,[],true)
+let bitArea=tag(xp.out,'div'),timeline=tag(xp.out,'div')
+const color=i=>'hsl('+((174+i*137.51)%360)+' 70% 72%)'
+const textN=v=>Number.isFinite(v)?String(+v.toPrecision(10)):'—'
+const demoLin=parseDefs('Signals {Speed:16,0,Main,Unit; Enable:1,0,Main,Unit; Mode:3,0,Main,Unit; Setpoint:8,0,Main,Unit; Counter:4,0,Main,Unit; Limit:12,0,Main,Unit; State:4,0,Unit,Main; ResponseError:1,0,Unit,Main; Voltage:12,0,Unit,Main; Temp:8,0,Unit,Main;} Frames {Command: 0x12,Main,8 {Speed,0;Enable,16;Mode,17;Setpoint,24;Counter,32;Limit,36;} Feedback: 0x24,Unit,8 {State,0;ResponseError,15;Voltage,16;Temp,32;}} Signal_encoding_types {Rpm {physical_value,0,65535,0.25,0,"rpm";} Degrees {physical_value,0,255,1,-40,"°C";} Volt {physical_value,0,4095,0.1,0,"V";} Flag {logical_value,0,"OK"; logical_value,1,"Error";}} Signal_representation {Rpm: Speed; Degrees: Setpoint,Temp; Volt:Voltage; Flag:ResponseError;} Schedule_tables {Normal {Command delay 10 ms; Feedback delay 20 ms; Command delay 10 ms; Feedback delay 20 ms;} Slow {Command delay 40 ms; Feedback delay 40 ms;}}','LIN')
+const demoCan=parseDefs('BO_ 291 Drive: 8 ECU\n SG_ Torque : 7|16@0- (0.1,-10) [-100|100] "Nm" ECU2\n SG_ Ready : 16|1@1+ (1,0) [0|1] "" ECU2\n SG_ RPM : 24|16@1+ (1,0) [0|65000] "rpm" ECU2\nBA_ "GenMsgCycleTime" BO_ 291 20;','CAN')
+const uiStyle=tag(xp.p,'style')
+uiStyle.textContent=`
+#bench .explorer .tileGrid{display:grid;grid-template-columns:42px repeat(8,minmax(0,1fr));gap:4px;align-items:center;text-align:center;font:13px monospace;color:#a5bbce;margin:16px 0}
+#bench .explorer .tileGrid button{height:42px;margin:0;padding:0;border:0;font:bold 14px monospace;color:#06131e}
+#bench .explorer .tileGrid .empty{background:#152b3c;color:#8099ad}
+#bench .explorer button.chosen{outline:2px solid #fff;outline-offset:1px}
+#bench .explorer .key{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
+#bench .explorer .key button{margin:0;text-align:left;font:14px/1.55 monospace;overflow-wrap:anywhere;max-width:100%;white-space:normal}
+#bench .explorer .boxInfo{background:#071621;padding:15px;margin-top:10px;white-space:pre-line;line-height:1.8}
+#bench .explorer h4{margin:24px 0 10px;color:#51e6df;font-size:18px}
+#bench .explorer .timeRail{overflow:auto;background:#071621;margin:12px 0;padding:12px 6px}
+#bench .explorer .timeRow{display:flex;align-items:stretch}
+#bench .explorer .timeRow button{margin:0;padding:0 2px;border:1px solid #071621;border-radius:3px;color:#081522;flex-shrink:0;font: bold 13px/1.7 monospace;white-space:pre-line}
+#bench .explorer button:hover{filter:brightness(1.15)}
+#bench .explorer .route{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0}
+#bench .explorer .route b{background:#183951;padding:10px;border-radius:6px;max-width:100%}
+#bench .explorer .tileGrid .muted{opacity:.76}
+#bench .explorer .tileGrid button:hover{opacity:1}
+@media(max-width:520px){#bench .explorer{padding:12px}#bench .explorer .tileGrid{gap:3px;grid-template-columns:30px repeat(8,minmax(0,1fr))}#bench .explorer .tileGrid button{height:33px;font-size:11px}}
+`
+function ranges(d){
+if(d.bounds)return d.bounds.replace('|',' … ')
+if(d.ranges.length)return d.ranges.map(r=>[r.a*r.f+r.o,r.b*r.f+r.o].sort((x,y)=>x-y).map(textN).join(' … ')).join(', ')
+return d.states.size?'—':'0 … '+(2**d.bits.length-1)}
+function formula(d){
+if(d.ranges.length)return d.ranges.map(r=>r.a+'…'+r.b+' → x × '+r.f+' + ('+r.o+')').join('\n')
+return 'x × '+d.f+' + ('+d.o+')'}
+function states(d){return Array.from(d.states,([k,v])=>k+' = '+v).join(' · ')}
+function startBit(d){return d.start??(db.kind==='LIN'?d.bits.at(-1):'—')}
+function orderOf(d){return (d.intel==null?(db.kind==='LIN'?'Intel':'—'):d.intel?'Intel':'Motorola')+(d.signed?' S':' U')}
+function scheduleRows(t){
+let times=new Map()
+for(let s of t.slots){if(!times.has(s.name))times.set(s.name,[]);times.get(s.name).push(s.at)}
+return t.slots.map((s,i)=>{let a=times.get(s.name),j=a.indexOf(s.at),dt=(a[j+1]??a[0]+t.time)-s.at
+return {...s,i,dt:t.partial?'—':textN(dt),g:frameByName.get(s.name)}})}
+let frameByName=new Map(),payload=new Map()
+let jumpBar=xp.form.nextElementSibling
+btn(jumpBar,tr('位图 ↓|ビット配置 ↓|Bit map ↓'),()=>bitArea.scrollIntoView())
+let goTime=btn(jumpBar,'Schedule Table ↓',()=>timeline.scrollIntoView())
+
+function choose(g,d){
+frame=g;chunk=0;currentSignal=d||frame?.signals[0]
+if(frame)frames.value=frame.id
+renderBits();renderSchedule()}
+function filter(){
+let q=find.value.toLowerCase().trim(),arr=[]
+frames.replaceChildren()
+for(let g of db.frames.values()){
+let d=g.signals.find(x=>x.name.toLowerCase().includes(q))
+if(!d&&!('0x'+g.id+' '+g.name+' '+(g.tx||'')).toLowerCase().includes(q))continue
+let label='0x'+g.id+' · '+g.name+' · '+g.len+' B'
+frames.add(new Option(label,g.id));arr.push([g,d])}
+choose(...(arr[0]||[]))}
+frames.onchange=()=>choose(db.frames.get(frames.value))
+find.oninput=filter
+function renderBits(){
+let p=bitArea;p.replaceChildren()
+if(!db.schedules)tag(p,'p',tr('旧数据库缺少节点和调度信息，请重新导入一次。|旧データです。ノード・スケジュール用に再読込してください。|Legacy database. Reimport once for nodes and schedules.'))
+tag(p,'small',db.frames.size+tr(' 帧 · | フレーム · | frames · ')+db.total+tr(' 个信号| 信号| signals')+(db.skips?' · ⚠ '+db.skips+' skipped':''))
+if(!frame){tag(p,'p',tr('没有匹配的报文|該当なし|No matching frames'));return}
+let g=frame
+if(!Number.isInteger(g.len)||g.len<1||g.len>64){tag(p,'p','DLC —');return}
+let d=currentSignal
+if(d&&!d.bits.some(k=>(k>>6)===chunk))chunk=Math.floor(Math.min(...d.bits)/64)
+tag(p,'h4','0x'+g.id+'  ·  '+g.name+'  /  '+g.len+' B'+(g.cycle?'  ·  '+g.cycle+' ms':''))
+let route=tag(p,'div',null,'route')
+for(let [i,x] of [g.tx||'—',d?.name||g.name,d?.rx||'—'].entries()){if(i)tag(route,'span','→');tag(route,'b',x)}
+tag(p,'div',tr('发送节点 → 信号 → 接收节点。格内为绝对位号，· 表示未映射。|送信元 → 信号 → 受信先。セルは絶対ビット番号、· は未割当。|Sender → signal → receivers. Cells show absolute bit numbers. · means unmapped.'))
+if(g.len>8){for(let i=0;i<g.len/8;i++)btn(p,'B'+i*8+'–'+Math.min(g.len-1,i*8+7),()=>{chunk=i;currentSignal=g.signals.find(x=>x.bits.some(k=>k>>6===i));renderBits()})}
+let grid=tag(p,'div',null,'tileGrid')
+tag(grid,'span','BIT');for(let i=7;i>=0;i--)tag(grid,'span',i)
+function pick(v){currentSignal=v;renderBits()}
+for(let b=chunk*8;b<Math.min(g.len,chunk*8+8);b++){
+tag(grid,'span','B'+b)
+for(let j=7;j>=0;j--){
+let k=8*b+j,owners=g.signals.filter(x=>x.bits.includes(k)),sel=owners.includes(d)?d:owners[0]
+let tile=btn(grid,sel?k:'·',()=>pick(owners[(owners.indexOf(sel)+1)%owners.length]))
+if(!sel){tile.disabled=true;tile.className='empty';continue}
+tile.title='B'+b+'.'+j+' · '+owners.map(x=>x.name).join(' / ')
+tile.setAttribute('aria-label',tile.title);tile.style.background=color(g.signals.indexOf(sel))
+if(sel!==d)tile.className='muted'
+if(owners.length>1)tile.style.borderBottom='4px solid #ff685f'}}
+if(g.selector)tag(p,'p',tr('红色下划线表示多个信号共用位，重复点击可切换。|赤い下線は共有ビット。クリックで信号を切替。|Red underline marks shared bits. Click repeatedly to cycle.'))
+let key=tag(p,'div',null,'key')
+for(let [i,x] of g.signals.entries()){
+let c=btn(key,x.name+' · '+x.bits.length+'b',()=>pick(x))
+c.style.borderLeft='7px solid '+color(i);if(x===d)c.className='chosen'}
+if(d){
+let info=tag(p,'div',null,'boxInfo')
+info.style.borderLeft='4px solid '+color(g.signals.indexOf(d))
+info.textContent=d.name+'   ·   '+orderOf(d)+'   ·   Start '+startBit(d)+'   ·   '+d.bits.length+' bit'+(d.mux!=null?' · MUX = '+d.mux:'')+'\nMSB → LSB   '+d.bits.join(' → ')+'\n'+formula(d)+'   |   '+ranges(d)+' '+d.unit+(d.states.size?'\n'+states(d):'')}
+let label=tag(p,'label',tr('模拟数据 · 每字节两位 HEX|模擬データ · 1バイト2桁 HEX|Simulate payload · two hex digits per byte'))
+let input=tag(label,'input'),result=tag(p,'div',null,'boxInfo')
+input.value=payload.get(g.id)??Array(g.len).fill('00').join(' ')
+input.oninput=()=>{
+payload.set(g.id,input.value)
+let hex=input.value.replace(/0x/ig,'').replace(/[,\s]/g,'')
+if(!/^[\da-f]+$/i.test(hex)||hex.length!==2*g.len){result.textContent=tr('应输入 |必要な長さ |Expected ')+g.len+' B';return}
+let e={data:hex.match(/../g).map(x=>parseInt(x,16))}
+result.textContent=g.signals.map(x=>{let n=codeOf(x,e),v=physical(x,n)
+return (x===d?'▶ ':'')+x.name+'   '+(n==null?'—':'RAW '+n+'  →  '+(x.states.get(n)??(v==null?'—':textN(v)+' '+x.unit)))}).join('\n')}
+input.oninput()}
+
+
+function renderSchedule(){
+let p=timeline;p.replaceChildren();goTime.textContent=db.kind==='LIN'?'Schedule Table ↓':tr('报文周期 ↓|送信周期 ↓|Periods ↓')
+tag(p,'h4',db.kind==='LIN'?'LIN / Schedule Table':tr('CAN · 报文周期|CAN · 送信周期|CAN · Message periods'))
+if(db.kind==='CAN'){
+tag(p,'p',tr('DBC 只列出已定义的 GenMsgCycleTime。|DBC の GenMsgCycleTime を表示。|Showing declared GenMsgCycleTime only.'))
+let set=[...db.frames.values()].filter(g=>g.cycle>0),max=set.reduce((m,g)=>Math.max(g.cycle,m),1)
+if(!set.length)tag(p,'p','—')
+for(let g of set){
+let row=btn(p,'0x'+g.id+' · '+g.name+' · '+g.cycle+' ms',()=>jump(g));row.style.cssText='width:100%;text-align:left;overflow-wrap:anywhere;background:linear-gradient(90deg,#165266 '+100*g.cycle/max+'%,transparent 0)'}
+return}
+if(!db.schedules?.length){tag(p,'p',tr('没有可用调度表。|スケジュールなし。|No available schedules.'));return}
+let pick=tag(p,'select')
+pick.setAttribute('aria-label','Schedule Table')
+for(let [i,t] of db.schedules.entries())pick.add(new Option(t.name+' · '+(t.partial?'⚠':t.time+' ms'),i))
+pick.value=tableIx
+pick.onchange=()=>{tableIx=+pick.value;activeSlot=0;renderSchedule()}
+let t=db.schedules[tableIx],slots=scheduleRows(t)
+if(t.partial||!slots.length){tag(p,'p',tr('此表含未识别时隙，无法计算完整周期。|未対応スロットのため周期不明。|Unsupported slots. Full schedule timing unavailable.'));return}
+tag(p,'p',slots.length+tr(' 个时隙 · 全表 | スロット · 全体 | slots · table ')+t.time+' ms · '+tr('条宽表示时隙长度，非总线占用时间。点击时隙查看下一次出现的间隔。|幅はスロット長。バス占有時間ではありません。クリックで次回までの間隔を表示。|Widths show slot duration, not bus utilization. Select a slot for its recurrence interval.'))
+let rail=tag(p,'div',null,'timeRail'),row=tag(rail,'div',null,'timeRow'),palette=[...new Set(slots.map(s=>s.name))]
+let scale=74/slots.reduce((m,s)=>Math.min(s.delay,m),Infinity)
+row.style.minWidth='100%';let readout=tag(p,'div',null,'boxInfo'),jumpBtn=btn(p,tr('查看该帧位图 ↑|ビット配置へ ↑|Open frame ↑'),()=>jump(slots[activeSlot].g))
+let keys=tag(p,'div',null,'key'),buttons=[],links=[]
+function show(i,scroll=true){
+activeSlot=i;let a=slots[i]
+buttons.forEach((b,k)=>{b.style.opacity=slots[k].name===a.name?'1':'.78';b.style.boxShadow=i===k?'inset 0 0 0 3px white':'none'})
+links.forEach((b,j)=>b.classList.toggle('chosen',palette[j]===a.name))
+readout.textContent='#'+(i+1)+'   '+a.name+'   '+(a.g?'0x'+a.g.id:'')+'\n'+a.at+' → '+textN(a.at+a.delay)+' ms   ·   delay '+a.delay+' ms\n'+tr('循环执行时距下次同名时隙 |繰り返し時の次の同名スロットまで |Next same slot if repeated ')+a.dt+' ms'
+jumpBtn.disabled=!a.g
+if(scroll)rail.scrollLeft=buttons[i].offsetLeft-buttons[0].offsetLeft-rail.clientWidth/3}
+for(let a of slots){
+let b=btn(row,a.at+' ms\n'+(a.g?'0x'+a.g.id:'#'+(a.i+1))+'\n+'+a.delay,()=>show(a.i))
+b.style.flexGrow=a.delay;b.style.flexBasis=0;b.style.minWidth=Math.min(a.delay*scale,2000000)+'px';b.style.background=color(palette.indexOf(a.name));b.title=a.name
+buttons.push(b)}
+for(let [j,n] of palette.entries()){
+let matches=slots.filter(a=>a.name===n),g=matches[0].g
+let b=btn(keys,(g?'0x'+g.id+' ':'')+n+' · ×'+matches.length+' · Δ '+[...new Set(matches.map(a=>a.dt))].join('/')+' ms',()=>show((matches.find(a=>a.i>activeSlot)||matches[0]).i))
+b.style.borderLeft='6px solid '+color(j);links.push(b)}
+let first=frame?t.slots.findIndex(x=>x.name===frame.name):-1
+show(first>=0?first:activeSlot)
+}
+function jump(g){if(!g)return;find.value='';filter();choose(g);bitArea.scrollIntoView({block:'start'})}
+function changeDB(){
+db=databases.get(origin.value)||(origin.value==='demoCAN'?demoCan:demoLin)
+payload.clear();find.value='';frameByName=new Map([...db.frames.values()].map(g=>[g.name,g]))
+tableIx=0;activeSlot=0
+if(db.schedules)db.schedules.forEach((t,i)=>{if(t.slots.length>db.schedules[tableIx].slots.length)tableIx=i})
+filter()}
+origin.onchange=changeDB
+updateExplorer=()=>{
+let old=origin.value,latest=dbPanel.dataset.latest;delete dbPanel.dataset.latest
+origin.replaceChildren()
+for(let [k,v] of databases)origin.add(new Option(k+' · '+v.file,k))
+for(let k of ['LIN','CAN'])origin.add(new Option(tr('示例|サンプル|Demo')+' · '+(k==='LIN'?'LDF':'DBC'),'demo'+k))
+if(latest&&databases.has(latest))origin.value=latest
+else if(databases.has(old))origin.value=old
+changeDB()}
+btn(xp.form.nextElementSibling,tr('导出 Excel|Excel 出力|Export Excel'),()=>{
+let overview=[['ID','Frame','Bytes','Tx']],signals=[['ID','Signal','Start / bits','Order','Range / unit','Scale (x = raw)','Rx','States','Frame']],plan=[['Table','Slot / Frame','ID','Start ms','Delay ms','Δ ms','Table ms','Tx','Index']]
+for(let g of db.frames.values()){
+overview.push(['0x'+g.id,g.name,g.len,g.tx||''])
+for(let d of g.signals)signals.push(['0x'+g.id,d.name,startBit(d)+' / '+d.bits.length,orderOf(d),ranges(d)+' '+d.unit,formula(d),d.rx||'',states(d),g.name])
+if(g.cycle)plan.push(['CAN',g.name,'0x'+g.id,'','',g.cycle,'',g.tx||'',''])}
+for(let t of db.schedules||[])for(let a of scheduleRows(t))plan.push([t.name,a.name,a.g?'0x'+a.g.id:'',a.at,a.delay,a.dt,t.partial?'—':t.time,a.g?.tx||'',a.i+1])
+let a=E('a'),blob=window.workbook([['Frames',overview],['Signals',signals],['Schedule',plan]])
+a.href=URL.createObjectURL(blob);a.download=db.kind+'-Database.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)})
+let openDB=btn(dbPanel,tr('数据库浏览器 ↗|データベース ↗|Database explorer ↗'),()=>{select(activeTool===11?6:11);ui.scrollIntoView()})
+onTool=j=>{
+if(j===11)xp.form.before(dbPanel);else if(j===6)log.form.before(dbPanel)
+openDB.textContent=j===11?tr('转到日志分析|ログ解析へ|Open logs'):tr('打开数据库浏览器|データベースへ|Open database explorer')}
+updateExplorer()
+
+
 }
 extras()
 
