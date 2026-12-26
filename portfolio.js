@@ -164,7 +164,7 @@ for(let row of rows.slice(0,150)){let r=E('tr');for(let v of row){let c=E('td');
 out.append(sc);if(rows.length>150)out.append(E('small','150 / '+rows.length))}
 return {p,field,form,action,run,table,msg,out}}
 const number=x=>{if(!x.value.trim()||!Number.isFinite(+x.value))bad();return +x.value}
-let log=panel('CANoe 日志|CANoe ログ|CANoe logs','本地读取 BLF（CAN、CAN FD、LIN）或 ASC（十六进制 CAN、CAN FD）。candump · 64 MiB / 30 万条。切换语言会重置本组输入。|BLF（CAN、CAN FD、LIN）または ASC（16進 CAN、CAN FD）を端末内で処理。candump · 64 MiB / 30万件。言語変更で入力をリセット。|Local BLF (CAN, CAN FD, LIN) or hex ASC (CAN, CAN FD). candump · 64 MiB / 300k events. Switching languages resets these tools.')
+let log=panel('CANoe 日志|CANoe ログ|CANoe logs','本地读取 BLF（CAN、CAN FD、LIN）、ASC（十六进制 CAN、CAN FD）或 TRC 1.0–2.1（CAN、CAN FD）。candump · 64 MiB / 30 万条。切换语言会重置本组输入。|BLF（CAN、CAN FD、LIN）、ASC（16進 CAN、CAN FD）、TRC 1.0–2.1（CAN、CAN FD）を端末内で処理。candump · 64 MiB / 30万件。言語変更で入力をリセット。|Local BLF (CAN, CAN FD, LIN) / hex ASC (CAN, CAN FD) / TRC 1.0–2.1 (CAN, CAN FD). candump · 64 MiB / 300k events. Switching languages resets these tools.')
 let ci=panes.length,c=panel('CAN 信号|CAN 信号|CAN signal','仅粘贴数据区。DBC 锯齿编号，Intel 从最低位开始，Motorola 从最高位开始。|データのみ入力。DBC の開始ビットは Intel で LSB、Motorola で MSB。|Payload only. DBC sawtooth bit numbering. Intel starts at LSB, Motorola at MSB.')
 let raw=c.field('Data · HEX','34 12 FE FF 00 00 00 00','area',true),start=c.field('起始位|開始ビット|Start bit',0,'number'),len=c.field('位长|ビット長|Length',16,'number'),order=c.field('字节序|バイト順|Order',0,['Intel','Motorola']),sign=c.field('类型|型|Type',0,['Unsigned','Signed']),factor=c.field('系数|係数|Factor',0.1,'number'),offset=c.field('偏移|オフセット|Offset',0,'number')
 let decode=c.run(()=>{
@@ -187,6 +187,109 @@ while(true){let {done,value}=await rd.read();if(done)break
 if((size+=value.length)>max){await rd.cancel();bad()}parts.push(value)}
 return new Uint8Array(await new Blob(parts).arrayBuffer())}
 const view=a=>new DataView(a.buffer,a.byteOffset,a.length)
+// PEAK TRC offsets are already in milliseconds. L = DLC, l = byte count.
+// Reference: PEAK CAN TRC File Format, v1.0–2.1 (peak-system.com).
+function parseTRC(text,put,ignore){
+const versions=['1.0','1.1','1.2','1.3','2.0','2.1']
+const versionHeader=text.match(/^\s*;\s*\$FILEVERSION\s*=\s*([^\s;]+)/im)
+const colHeader=text.match(/^\s*;\s*\$COLUMNS\s*=\s*([^\r\n;]+)/im)
+let version=versionHeader?.[1]||(colHeader?'2.x':'1.0')
+if(version!=='2.x'&&!versions.includes(version))
+bad('不支持的 TRC 版本|未対応の TRC バージョン|Unsupported TRC version')
+let modern=version==='2.x'||version.startsWith('2.'),columns
+if(modern){
+let tokens=(colHeader?.[1]||'').split(',').map(x=>x.trim())
+columns=tokens.join('')
+// Required order, with only the documented optional columns. Keep case!
+if(tokens.some(x=>x.length!==1)||!/^N?OTB?IdR?[lL]D$/.test(columns))
+bad('TRC 2.x 缺少或不支持 $COLUMNS|TRC 2.x の $COLUMNS が未対応または欠落|Missing or unsupported TRC 2.x $COLUMNS')
+if(version==='2.0'&&/[BR]/.test(columns))
+bad('TRC 2.0 列与版本不符|TRC 2.0 列の不一致|TRC 2.0 columns do not match version')
+}else if(colHeader)bad('TRC 版本与列不符|TRC バージョンと列の不一致|TRC version/columns mismatch')
+const fdBytes=[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]
+const integer=s=>/^\d+$/.test(s||'')&&Number.isSafeInteger(+s)
+const direction=s=>/^rx$/i.test(s||'')?'Rx':/^tx$/i.test(s||'')?'Tx':''
+const bytes=a=>a.every(x=>/^[\da-f]{2}$/i.test(x))?a.map(x=>parseInt(x,16)):null
+function address(s){
+if(!/^[\da-f]{1,8}x?$/i.test(s||''))return null
+let n=parseInt(s,16),ext=/x$/i.test(s)||s.length>4
+if(n>(ext?0x1fffffff:0x7ff))return null
+return H(n,3)+(ext?'x':'')
+}
+for(let line of text.split(/\r\n|\n|\r/)){
+line=line.trim();if(!line||line.startsWith(';'))continue
+let a=line.split(/\s+/),i=0,t,ch='1',type,addr,dir='',res='-',length,data
+const malformed=()=>ignore('TRC format')
+if(!modern||columns.startsWith('N')){
+if(!/^\d+\)?$/.test(a[i++]||'')){malformed();continue}}
+let ts=a[i++];t=Number(ts)
+if(!/^\d+(?:\.\d+)?$/.test(ts||'')||!Number.isFinite(t)){malformed();continue}
+if(modern){
+type=(a[i++]||'').toUpperCase()
+if(columns.includes('B'))ch=a[i++]
+}else{
+if(version==='1.2'||version==='1.3')ch=a[i++]
+if(version!=='1.0'){
+let v=a[i++];dir=direction(v);type=dir?'DT':/^error$/i.test(v||'')?'ER':/^warng$/i.test(v||'')?'ST':''}
+else type='DT'
+}
+if(type==='EV'){ignore('TRC event');continue}
+if(!integer(ch)||+ch<1||+ch>16){malformed();continue}
+let bus='CAN'+Number(ch)
+if(modern&&['ST','ER','EC'].includes(type)){
+// 2.0 leaves I and length blank; 2.1 uses "-" and a length.
+if(a[i]==='-')i++
+dir=direction(a[i++])
+if(columns.includes('R')&&a[i++]!=='-'){malformed();continue}
+let n=type==='ST'?4:type==='ER'?5:2
+if(version==='2.1'||a.length-i===n+1){
+length=a[i++]
+if(!integer(length)||+length!==n){malformed();continue}}
+data=bytes(a.slice(i))
+if(!dir||!data||data.length!==n){malformed();continue}
+if(type==='EC'||type==='ST'&&data.every(x=>x===0)){ignore('TRC '+type+' info');continue}
+put(t,bus,'-',data,type==='ER'?'CAN ERROR':'CAN STATUS ERROR',dir);continue
+}
+if(!['DT','FD','FB','FE','BI','RR','ST','ER'].includes(type)){
+ignore('TRC unsupported type');continue
+}
+addr=a[i++]
+if(modern)dir=direction(a[i++])
+if((modern&&columns.includes('R'))||version==='1.3')res=a[i++]
+if(res!=='-'){ignore('TRC J1939/Reserved');continue}
+length=a[i++]
+if(!integer(length)||modern&&!dir){malformed();continue}
+let raw=a.slice(i),n=+length
+if(!modern&&(type==='ST'||/^f{8}$/i.test(addr))){
+let status=bytes(raw.slice(0,4))
+if(version==='1.0'&&!status&&raw[2]==='--'&&raw[3]==='--')status=bytes(raw.slice(0,2))
+if(n!==4||!status||(status.length!==4&&!(version==='1.0'&&status.length===2))){malformed();continue}
+if(status.every(x=>x===0)){ignore('TRC ST info');continue}
+put(t,bus,'-',status,'CAN STATUS ERROR',dir);continue
+}
+if(!modern&&(type==='ER'||version==='1.0'&&/^error$/i.test(raw[0]||''))){
+if(version==='1.0')raw=raw.slice(1)
+data=bytes(raw)
+if(n!==4||!data||data.length!==4){malformed();continue}
+put(t,bus,'-',data,'CAN ERROR',dir);continue
+}
+let id=address(addr)
+if(!id){malformed();continue}
+if(type==='RR'||!modern&&raw.length===1&&/^RTR$/i.test(raw[0])){
+if(n>8||modern&&raw.length){malformed();continue}
+ignore('TRC RTR');continue
+}
+let fd=['FD','FB','FE','BI'].includes(type)
+if(fd&&modern&&columns.includes('L'))n=fdBytes[n]
+if(!Number.isInteger(n)||n>(fd?64:8)){
+ignore(!fd&&version==='1.3'?'TRC J1939/length':'TRC format');continue
+}
+data=bytes(raw)
+if(!data||data.length!==n){malformed();continue}
+put(t,bus,id,data,'',dir)
+}
+return 'TRC '+version
+}
 async function parse(file){
 let events=[],skip=new Map()
 function ignore(k){skip.set(k,(skip.get(k)||0)+1)}
@@ -196,8 +299,13 @@ events.push({t,bus,id,data,err,dir})}
 if(file.size>64*1024*1024)bad()
 let magic=new Uint8Array(await file.slice(0,4).arrayBuffer())
 if(magic.join(',')!=='76,79,71,71'){
+let text=await file.text()
+if(/\.trc$/i.test(file.name||'')||/^\s*;\s*\$(?:FILEVERSION|COLUMNS)\s*=/im.test(text)||/^\s*\d+\)\s+\d+(?:\.\d+)?\s+[\da-f]{4,8}\s+\d+\b/im.test(text)){
+let format=parseTRC(text,put,ignore)
+return {events:events.sort((a,b)=>a.t-b.t),skip,format}
+}
 let relative=false,t=0,dumpStart=null
-for(let line of (await file.text()).split(/\r?\n/)){
+for(let line of text.split(/\r?\n/)){
 if(/^\s*base\s+dec/i.test(line))bad('请导出 HEX|HEX で出力|Export base hex')
 if(/timestamps\s+relative/i.test(line))relative=true
 if(/Begin Triggerblock/i.test(line)&&events.length)bad('请按触发块拆分|トリガー別に分割|Split by trigger block')
@@ -259,8 +367,8 @@ else ignore('BLF '+z)}
 return {events:events.sort((a,b)=>a.t-b.t),skip}}
 
 
-let file=log.field('BLF / ASC / candump · LOG / TXT','','file',true),id=log.field('ID · HEX'),bus=log.field('通道|チャンネル|Channel'),limit=log.field('间隔上限 ms (0 = OFF)|間隔上限 ms (0 = OFF)|Gap limit ms (0 = OFF)',0,'number'),mode=log.field('显示|表示|Show',0,['全部|すべて|All','仅异常|異常のみ|Alerts']),page=log.field('页码|ページ|Page',1,'number')
-bus.placeholder='CAN1 / LIN1';id.placeholder='123 / 18FF0101x';file.accept='.blf,.asc,.log,.txt'
+let file=log.field('BLF / ASC / TRC / candump · LOG / TXT','','file',true),id=log.field('ID · HEX'),bus=log.field('通道|チャンネル|Channel'),limit=log.field('间隔上限 ms (0 = OFF)|間隔上限 ms (0 = OFF)|Gap limit ms (0 = OFF)',0,'number'),mode=log.field('显示|表示|Show',0,['全部|すべて|All','仅异常|異常のみ|Alerts']),page=log.field('页码|ページ|Page',1,'number')
+bus.placeholder='CAN1 / LIN1';id.placeholder='123 / 18FF0101x';file.accept='.blf,.asc,.trc,.log,.txt'
 
 function mountScope(events,issues,groups,key,inspect){
 if(!groups.size)return
@@ -625,8 +733,8 @@ if(issue)errors++
 else if(L&&dt>L){gaps++;issue='⚠ Δt'}
 if(issue)issues.push([i,a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue])
 if(!+mode.value||issue)rows.push([i,dt,issue])})
-log.msg(tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+'  ·  Δt > '+L+' ms × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
-if(!events.length)log.msg(tr('未解析到支持的帧。请检查格式或导出十六进制 ASC。|対応フレームなし。形式を確認してください。|No supported frames. Verify the format or export hex ASC.'),true)
+log.msg((trace.format?trace.format+' · ':'')+tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+'  ·  Δt > '+L+' ms × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
+if(!events.length)log.msg(tr('未解析到支持的帧。请检查日志格式或导出十六进制 ASC / TRC。|対応フレームなし。形式を確認するか HEX ASC / TRC で出力してください。|No supported frames. Verify the format or export hex ASC / TRC.'),true)
 let graph=mountScope(events,issues,groups,ch+'/'+s+'/'+L,j=>show(j))
 log.out.append(E('p',tr('Δt 按通道、ID、方向比较相邻有效帧。超时仅作线索，按实际调度设置。点击定位查看全总线上下文。|Δt は同一チャネル・ID・方向の正常フレーム間隔。超過は参考値。前後の全チャネルを確認できます。|Δt compares valid frames by channel, ID and direction. Set limits per schedule. Gaps are clues only. Inspect nearby traffic across channels.')))
 if(stats.size){log.out.append(E('h4',tr('通道与 ID 统计 · 不受仅异常开关影响|チャネルと ID 別集計・異常のみの設定を除く|Channel and ID summary · includes normal traffic')))
