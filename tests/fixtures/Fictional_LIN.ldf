@@ -1,0 +1,12 @@
+LIN_description_file;
+LIN_protocol_version = "2.0";
+LIN_language_version = "2.0";
+LIN_speed = 19.2 kbps;
+Nodes { Master: A, 10 ms, 0.1 ms; Slaves: B; }
+Signals { Level:8,0,A,B; Fault:1,0,B,A; }
+Frames { Cmd:0x12,A,1 {Level,0;} Status:0x24,B,1 {Fault,0;} }
+Schedule_tables {
+ Normal { Cmd delay 10 ms; Cmd delay 10 ms; Status delay 20 ms; }
+ Slow { Cmd delay 40 ms; Status delay 40 ms; }
+ Partial { Cmd delay 10 ms; unsupported; }
+}

@@ -189,7 +189,7 @@ return new Uint8Array(await new Blob(parts).arrayBuffer())}
 const view=a=>new DataView(a.buffer,a.byteOffset,a.length)
 // PEAK TRC offsets are already in milliseconds. L = DLC, l = byte count.
 // Reference: PEAK CAN TRC File Format, v1.0–2.1 (peak-system.com).
-function parseTRC(text,put,ignore){
+function parseTRC(text,put,ignore,record=()=>{}){
 const versions=['1.0','1.1','1.2','1.3','2.0','2.1']
 const versionHeader=text.match(/^\s*;\s*\$FILEVERSION\s*=\s*([^\s;]+)/im)
 const colHeader=text.match(/^\s*;\s*\$COLUMNS\s*=\s*([^\r\n;]+)/im)
@@ -216,8 +216,8 @@ let n=parseInt(s,16),ext=/x$/i.test(s)||s.length>4
 if(n>(ext?0x1fffffff:0x7ff))return null
 return H(n,3)+(ext?'x':'')
 }
-for(let line of text.split(/\r\n|\n|\r/)){
-line=line.trim();if(!line||line.startsWith(';'))continue
+for(let [lineIndex,line] of text.split(/\r\n|\n|\r/).entries()){
+record(lineIndex+1,line,'line');line=line.trim();if(!line||line.startsWith(';'))continue
 let a=line.split(/\s+/),i=0,t,ch='1',type,addr,dir='',res='-',length,data
 const malformed=()=>ignore('TRC format')
 if(!modern||columns.startsWith('N')){
@@ -277,7 +277,7 @@ let id=address(addr)
 if(!id){malformed();continue}
 if(type==='RR'||!modern&&raw.length===1&&/^RTR$/i.test(raw[0])){
 if(n>8||modern&&raw.length){malformed();continue}
-ignore('TRC RTR');continue
+put(t,bus,id,[],'',dir,{type:'RTR',dlc:n,rawTime:ts,unit:'ms'});continue
 }
 let fd=['FD','FB','FE','BI'].includes(type)
 if(fd&&modern&&columns.includes('L'))n=fdBytes[n]
@@ -285,47 +285,67 @@ if(!Number.isInteger(n)||n>(fd?64:8)){
 ignore(!fd&&version==='1.3'?'TRC J1939/length':'TRC format');continue
 }
 data=bytes(raw)
-if(!data||data.length!==n){malformed();continue}
-put(t,bus,id,data,'',dir)
+if(!data){malformed();continue}
+put(t,bus,id,data,'',dir,{type:fd?'FD':'DATA',dlc:+length,declaredBytes:n,rawTime:ts,unit:'ms',quality:data.length!==n?'DLC_MISMATCH':''})
 }
 return 'TRC '+version
 }
 async function parse(file){
-let events=[],skip=new Map()
-function ignore(k){skip.set(k,(skip.get(k)||0)+1)}
-function put(t,bus,id,data,err='',dir=''){
+let events=[],skip=new Map(),evidence=[],current=null,segment=0,lastTime=null
+function record(index,raw,position='line'){if(evidence.length>=600000)bad('记录数超出候选版限制|レコード数の上限超過|Record evidence limit exceeded');current={source:file.name||'',position,index,raw,disposition:'metadata'};evidence.push(current)}
+function ignore(k){skip.set(k,(skip.get(k)||0)+1);if(current){current.disposition='unparsed';current.reason=k}}
+function put(t,bus,id,data,err='',dir='',meta={}){
 if(events.length>=300000)bad()
-events.push({t,bus,id,data,err,dir})}
+if(lastTime!==null&&t<lastTime-1e-8){segment++}
+lastTime=t
+let type=meta.type|| (err?'ERROR':'DATA'),quality=meta.quality||'',resolution=meta.resolution??(typeof meta.rawTime==='string'&&['ms','s'].includes(meta.unit)?10**(-(meta.rawTime.split('.')[1]?.length||0))*(meta.unit==='s'?1000:1):null)
+if(!Number.isFinite(t)||t<0)quality='INVALID_TIME'
+let e={t,bus,id,data,err,dir,type,dlc:meta.dlc??data.length,declaredBytes:meta.declaredBytes??data.length,quality,resolution,
+ source:file.name||'',record:current?.index??null,position:current?.position||'',rawTime:meta.rawTime??current?.rawTime??t,timeUnit:meta.unit||current?.timeUnit||'ms',segment,ide:bus.startsWith('CAN')&&id!=='-'?(/x$/i.test(id)?'EXT':'STD'):'',raw:current?.raw??''}
+if(current){current.disposition=err?'error':quality?'invalid':type==='RTR'?'remote':'parsed';current.event=events.length}
+events.push(e)}
+function finish(format){return {events,skip,format,evidence,segments:segment+1,source:file.name||'',sourceSize:file.size,sha256:sourceHash}}
+
 if(file.size>64*1024*1024)bad()
+let sourceHash=globalThis.crypto?.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join(''):null
 let magic=new Uint8Array(await file.slice(0,4).arrayBuffer())
 if(magic.join(',')!=='76,79,71,71'){
 let text=await file.text()
 if(/\.trc$/i.test(file.name||'')||/^\s*;\s*\$(?:FILEVERSION|COLUMNS)\s*=/im.test(text)||/^\s*\d+\)\s+\d+(?:\.\d+)?\s+[\da-f]{4,8}\s+\d+\b/im.test(text)){
-let format=parseTRC(text,put,ignore)
-return {events:events.sort((a,b)=>a.t-b.t),skip,format}
+let format=parseTRC(text,put,ignore,record)
+return finish(format)
 }
 let relative=false,t=0,dumpStart=null
-for(let line of text.split(/\r?\n/)){
-if(/^\s*base\s+dec/i.test(line))bad('请导出 HEX|HEX で出力|Export base hex')
+for(let [lineIndex,line] of text.split(/\r\n|\n|\r/).entries()){
+record(lineIndex+1,line,'line');if(/^\s*base\s+dec/i.test(line))bad('请导出 HEX|HEX で出力|Export base hex')
 if(/timestamps\s+relative/i.test(line))relative=true
 if(/Begin Triggerblock/i.test(line)&&events.length)bad('请按触发块拆分|トリガー別に分割|Split by trigger block')
+let remote=line.trim().match(/^\(([0-9]+(?:\.[0-9]+)?)\)\s+([\w.-]+)\s+([\da-f]{3,8})#R([0-8])?$/i)
+if(remote){let [,ts,channel,addr,dlc]=remote,n=parseInt(addr,16),ext=addr.length>3
+ if(n>(ext?0x1fffffff:0x7ff)){ignore('candump RTR identifier');continue}
+ if(dumpStart===null)dumpStart=+ts;put((+ts-dumpStart)*1000,channel.toUpperCase(),H(n,3)+(ext?'x':''),[],'','',{type:'RTR',dlc:dlc==null?null:+dlc,rawTime:ts,unit:'s'});continue}
 let dump=line.trim().match(/^\(([0-9]+(?:\.[0-9]+)?)\)\s+([\w.-]+)\s+([\da-f]{3,8})#(?:#[\da-f])?([\da-f]*)$/i)
 if(dump){
 let [,ts,channel,addr,data]=dump
 if(data.length%2||data.length>128){ignore('candump format');continue}
-let n=parseInt(addr,16),err=n&0x20000000
-if(dumpStart===null)dumpStart=+ts;put((+ts-dumpStart)*1000,channel.toUpperCase(),err?'-':H(n&0x1fffffff,3)+(addr.length>3?'x':''),(data.match(/../g)||[]).map(x=>parseInt(x,16)),err?'CAN ERROR':'')
+let n=parseInt(addr,16),err=n&0x20000000,fd=line.includes('##'),ext=addr.length>3
+if(!err&&(n>(ext?0x1fffffff:0x7ff)||!fd&&data.length>16)){ignore('candump ID/length');continue}
+if(dumpStart===null)dumpStart=+ts;put((+ts-dumpStart)*1000,channel.toUpperCase(),err?'-':H(n&0x1fffffff,3)+(ext?'x':''),(data.match(/../g)||[]).map(x=>parseInt(x,16)),err?'CAN ERROR':'','',{type:err?'ERROR':fd?'FD':'DATA',rawTime:ts,unit:'s'})
 continue}
 if(/^\s*\(/.test(line)){ignore('text');continue}
-let v=line.trim().split(/\s+/);if(!/^\d+(\.\d+)?$/.test(v[0]))continue
+let v=line.trim().split(/\s+/);if(!/^\d+(\.\d+)?$/.test(v[0])){if(line.trim()&&!/^\s*(?:date\b|base\b|internal events\b|no internal events\b|Begin Triggerblock\b|End TriggerBlock\b|\/\/|;)/i.test(line))ignore('ASC unrecognized record');continue}
 t=(relative?t:0)+Number(v[0])*1000
 let fd=v[1]==='CANFD',ch=v[fd?2:1],id=v[fd?4:2],dir=v[3]
 if(!/^\d+$/.test(ch)){ignore('ASC other');continue}
-if(v.slice(2,6).some(x=>/^ErrorFrame$/i.test(x))){put(t,'CAN'+ch,'-',[],'CAN ERROR');continue}
+if(v.slice(2,6).some(x=>/^ErrorFrame$/i.test(x))){put(t,'CAN'+ch,'-',[],'CAN ERROR','',{rawTime:v[0],unit:'s'});continue}
 if(!/^[\da-f]{1,8}x?$/i.test(id)||!/^(Rx|Tx)$/i.test(dir)){ignore('ASC other');continue}
-let j=fd?(/^[01]$/.test(v[5])?8:9):5,n=+v[j],a=v.slice(j+1,j+1+n)
-if(!fd&&v[4]!=='d'||!Number.isInteger(n)||n<0||n>(fd?64:8)||a.length!==n||a.some(x=>!/^[\da-f]{1,2}$/i.test(x))){ignore('ASC format');continue}
-put(t,'CAN'+ch,H(parseInt(id,16),3)+(/x$/i.test(id)?'x':''),a.map(x=>parseInt(x,16)),'',dir)}
+let ext=/x$/i.test(id),addr=parseInt(id,16),canonical=H(addr,3)+(ext?'x':'')
+if(addr>(ext?0x1fffffff:0x7ff)){ignore('ASC invalid identifier');continue}
+if(!fd&&/^r$/i.test(v[4])){let dlc=+v[5];if(!Number.isInteger(dlc)||dlc<0||dlc>8){ignore('ASC RTR format');continue}put(t,'CAN'+ch,canonical,[],'',dir,{type:'RTR',dlc,rawTime:v[0],unit:'s'});continue}
+let j=fd?(/^[01]$/.test(v[5])?8:9):5,n=+v[j],a=v.slice(j+1,j+1+n),dlc=fd?parseInt(v[j-1],16):n
+if(!fd&&v[4]!=='d'||!Number.isInteger(n)||n<0||n>(fd?64:8)||a.some(x=>!/^[-\da-f]{1,2}$/i.test(x)||x.includes('-'))){ignore('ASC format');continue}
+let expected=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64][dlc]:n
+put(t,'CAN'+ch,canonical,a.map(x=>parseInt(x,16)),'',dir,{type:fd?'FD':'DATA',dlc,declaredBytes:n,quality:a.length!==n||expected!==n?'DLC_MISMATCH':'',rawTime:v[0],unit:'s'})}
 }else{
 let src=new Uint8Array(await file.arrayBuffer()),dv=view(src),parts=[],size=0
 if(dv.getUint32(0,true)!==0x47474f4c)bad()
@@ -338,7 +358,7 @@ if(h<16||end>v.byteLength||end<i+h)bad()
 return [i,h,end,v.getUint32(i+12,true)]}
 for(let p=dv.getUint32(4,true);p<src.length;){
 let o=obj(dv,p);if(!o)break
-let [i,h,end,type]=o;p=end
+let [i,h,end,type]=o;p=end;record(i,'BLF outer object '+type,'file-byte')
 if(type!==10){ignore('BLF '+type);continue}
 let mode=dv.getUint16(i+h,true),a=src.subarray(i+h+16,end)
 if(mode===2)a=await unzip(a,'deflate',134217728-size);else if(mode!==0)bad()
@@ -347,15 +367,18 @@ parts.push(a)}
 let data=new Uint8Array(await new Blob(parts).arrayBuffer()),v=view(data)
 for(let p=0;p<data.length;){
 let o=obj(v,p);if(!o)break
-let [i,h,end,z]=o;p=end
+let [i,h,end,z]=o;p=end;record(i,'BLF object '+z,'decompressed-byte')
 if(h<32||![1,2].includes(v.getUint16(i+6,true))){ignore('Header');continue}
 let q=i+h,t=Number(v.getBigUint64(i+24,true))*(v.getUint32(i+16,true)&1?0.01:0.000001),d=view(data.subarray(q,end)),u=j=>d.getUint8(j),w=j=>d.getUint16(j,true),l=j=>d.getUint32(j,true)
+current.rawTime=String(v.getBigUint64(i+24,true));current.timeUnit=v.getUint32(i+16,true)&1?'10us':'ns'
 function payload(j,n,max){if(n>max||j+n>d.byteLength)bad();return data.subarray(q+j,q+j+n)}
 if([1,86,100,101].includes(z)){
 let f=z===101,n=f?u(2):z===100?u(14):u(3),id=l(4)
-if(!f&&(u(2)&128)){ignore('RTR');continue}
-put(t,'CAN'+(f?u(0):w(0)),H(id&0x1fffffff,3)+(id>>>31?'x':''),payload(f?40:z===100?20:8,n,z>=100?64:8),'',(f?u(34):u(2)&1)?'Tx':'Rx')
-}else if([2,73,104].includes(z))put(t,'CAN'+(z===104?u(0):w(0)),'-',[],'CAN ERROR '+z)
+let channel='CAN'+(f?u(0):w(0)),addr=id&0x1fffffff,ext=!!(id>>>31),key=H(addr,3)+(ext?'x':''),direction=(f?u(34):u(2)&1)?'Tx':'Rx',meta={rawTime:String(v.getBigUint64(i+24,true)),unit:v.getUint32(i+16,true)&1?'10us':'ns'}
+if(addr>(ext?0x1fffffff:0x7ff)){ignore('BLF invalid identifier');continue}
+if(!f&&(u(2)&128)){put(t,channel,key,[],'',direction,{...meta,type:'RTR',dlc:n});continue}
+put(t,channel,key,payload(f?40:z===100?20:8,n,z>=100?64:8),'',direction,{...meta,type:z>=100?'FD':'DATA',declaredBytes:n,dlc:z===100?u(3):f?u(1):n})
+}else if([2,73,104].includes(z))put(t,'CAN'+(z===104?u(0):w(0)),'-',[],'CAN ERROR '+z,'',{rawTime:String(v.getBigUint64(i+24,true)),unit:v.getUint32(i+16,true)&1?'10us':'ns'})
 else if([11,57,12,60].includes(z)){
 let f=z>=57
 put(t,'LIN'+w(f?12:0),H(u(f?37:2)),payload(f?112:4,u(f?38:3),8),[12,60].includes(z)?'LIN CRC ERROR':'')
@@ -364,7 +387,7 @@ let reason=({14:'RX',15:'TX',16:'TIMEOUT',18:'SYNC',58:'TX',59:'SYNC',61:'RX'})[
 put(t,'LIN'+w(z>=58?12:0),[58,61].includes(z)?H(u(37)):'-',[],'LIN '+reason+' ERROR')}
 else ignore('BLF '+z)}
 }
-return {events:events.sort((a,b)=>a.t-b.t),skip}}
+return finish(magic.join(',')==='76,79,71,71'?'BLF':'ASC / candump')}
 
 
 let file=log.field('BLF / ASC / TRC / candump · LOG / TXT','','file',true),id=log.field('ID · HEX'),bus=log.field('通道|チャンネル|Channel'),limit=log.field('间隔上限 ms (0 = OFF)|間隔上限 ms (0 = OFF)|Gap limit ms (0 = OFF)',0,'number'),mode=log.field('显示|表示|Show',0,['全部|すべて|All','仅异常|異常のみ|Alerts']),page=log.field('页码|ページ|Page',1,'number')
@@ -383,7 +406,7 @@ function scheduleIntervals(t){
 }
 function periodProfiles(db,frame){
  if(!db||!frame)return []
- if(db.kind==='CAN')return Number.isFinite(frame.cycle)&&frame.cycle>0?[{name:'GenMsgCycleTime',seq:[frame.cycle]}]:[]
+ if(db.kind==='CAN')return frame.sendType==='cyclic'&&Number.isFinite(frame.cycle)&&frame.cycle>0?[{name:'GenMsgCycleTime',seq:[frame.cycle]}]:[]
  return (db.schedules||[]).flatMap(t=>{
   if(t.partial||!(t.time>0))return []
   let seq=scheduleIntervals(t).filter(s=>s.name===frame.name).map(s=>s.dt)
@@ -391,7 +414,7 @@ function periodProfiles(db,frame){
  })
 }
 const periodRound=n=>n==null?null:+n.toFixed(6)
-const periodAlert=s=>['DEVIATION','LOSS','SWITCH?','SWITCH','PHASE','AMBIGUOUS','UNSCHEDULED'].includes(s)
+const periodAlert=s=>['DEVIATION','LOSS','SWITCH?','SWITCH','PHASE','AMBIGUOUS','UNSCHEDULED','TIMEBASE','QUALITY','UNVERIFIED'].includes(s)
 function parsePeriodPlan(text,lookup){
  const plan=new Map()
  for(let line of text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)){
@@ -447,16 +470,21 @@ function makePeriodTracker(profiles,settings,plan=[]){
   previous=t
   if(segment===-2){segment=seg;states=all;return null}
   if(seg!==segment){segment=seg;states=all;return result('SWITCH',actual,null,null,name,'BOUNDARY')}
+  if(!(actual>0)){states=all;return result('TIMEBASE',actual,null,null,name,'NONPOSITIVE')}
   if(!all.length)return result(name?'UNSCHEDULED':'UNKNOWN',actual,null,null,name,name?'NOT_IN_TABLE':'NO_PROFILE')
   if(!states.length)states=all
-  let direct=paths(states,actual)
+  let direct=paths(states,actual),alternativeLoss=paths(all,actual,true)
+  if(direct.length&&alternativeLoss.length){
+   advance([...direct,...alternativeLoss]);let alternatives=[...new Set([...direct,...alternativeLoss].map(x=>x.s.p.name+': '+periodRound(x.expected)+' ms / '+x.miss+' missing'))]
+   let r=result('AMBIGUOUS',actual,null,null,names(states),'LOSS_OR_MATCH');r.alternatives=alternatives;return r
+  }
   if(direct.length){
-   let values=[...new Set(direct.map(x=>periodRound(x.expected)))];advance(direct)
+   let candidates=[...direct,...paths(all.filter(x=>!states.some(y=>y.p.name===x.p.name)),actual)];let values=[...new Set(candidates.map(x=>periodRound(x.expected)))];advance(candidates)
    return result(values.length===1?'OK':'AMBIGUOUS',actual,values.length===1?values[0]:null,0,names(states),values.length===1?'MATCH':'OVERLAP',values.length===1)
   }
   // Other table fits directly: report a possible switch, not a missing frame.
   let currentNames=new Set(states.map(s=>s.p.name)),other=paths(all.filter(s=>!currentNames.has(s.p.name)),actual)
-  if(other.length){advance(other);return result('SWITCH?',actual,null,null,names(states),'OTHER_TABLE')}
+  if(other.length){if(alternativeLoss.length){advance([...other,...alternativeLoss]);let r=result('AMBIGUOUS',actual,null,null,names(states),'LOSS_OR_MATCH');r.alternatives=[...new Set([...other,...alternativeLoss].map(x=>x.s.p.name+': '+periodRound(x.expected)+' ms / '+x.miss+' missing'))];return r}advance(other);return result('SWITCH?',actual,null,null,names(states),'OTHER_TABLE')}
   let lost=paths(states,actual,true),resync=paths(all,actual)
   if(lost.length&&resync.length){
    advance([...lost,...resync]);return result('AMBIGUOUS',actual,null,null,names(states),'LOSS_OR_PHASE')
@@ -479,7 +507,7 @@ function periodStats(rows){
  for(let r of rows){
   counts[r.status]=(counts[r.status]||0)+1
   if(r.actual!=null){measured++;sum+=r.actual;min=Math.min(min??r.actual,r.actual);max=Math.max(max??r.actual,r.actual)}
-  if(r.status!=='UNKNOWN')known++
+  if(['OK','LOSS','DEVIATION'].includes(r.status)&&r.expected!=null)known++
   if(r.status==='OK')ok++
   if(periodAlert(r.status))alerts++
   if(r.status==='LOSS')miss+=r.miss
@@ -488,10 +516,118 @@ function periodStats(rows){
  return {measured,known,ok,alerts,miss,min,max,mean:measured?periodRound(sum/measured):null,jitterN,maxJitter:periodRound(maxJitter),rms:jitterN?periodRound(Math.sqrt(jitterSS/jitterN)):null,counts}
 }
 
+// Channel-wide schedule verification. Never infer a switch from one ID.
+// Each surviving candidate preserves one table, one anchor and ordered slots.
+function verifyLINChannel(events,db,settings,plan=[]){
+ const result={windows:[],inventory:[],byEvent:new Map()}
+ if(!db)return result
+ const groups=new Map()
+ for(let e of events){if(e.err||e.quality||e.type==='RTR')continue
+   let seg=e.segment??0,i=periodSegment(plan,e.t),k=seg+':'+i
+   if(!groups.has(k))groups.set(k,{seg,i,events:[]});groups.get(k).events.push(e)}
+ for(let w of groups.values()){
+  let a=w.events,first=a[0],last=a.at(-1),declared=plan[w.i]?.name,choices=(db.schedules||[]).filter(t=>!t.partial&&t.time>0&&(!declared||t.name===declared)),candidates=[]
+  let cap=256,overflow=false
+  for(let table of choices)for(let [i,slot] of table.slots.entries()){
+   let id=slot.id??[...db.frames.values()].find(f=>f.name===slot.name)?.id
+   if(id!==first.id)continue
+   if(candidates.length>=cap){overflow=true;break}
+   candidates.push({table,origin:first.t-slot.at,first:i,last:i})
+  }
+  // Test against a common time origin, not independently per ID. Keep
+  // all feasible ordered slot paths; cap ambiguity rather than guess.
+  for(let j=1;j<a.length&&candidates.length&&!overflow;j++){
+   let e=a[j],next=new Map()
+   if(e.t<=a[j-1].t){candidates=[];break}
+   for(let c of candidates){
+    let table=c.table,N=table.slots.length
+    for(let [i,slot] of table.slots.entries()){
+     let id=slot.id??[...db.frames.values()].find(f=>f.name===slot.name)?.id
+     if(id!==e.id)continue
+     let priorDelay=table.slots[(i+N-1)%N].delay,tol=2*Math.max(settings.abs,settings.pct*priorDelay/100),center=(e.t-c.origin-slot.at)/table.time
+     let lo=Math.ceil(center-tol/table.time-1e-8),hi=Math.floor(center+tol/table.time+1e-8)
+     if(hi-lo>cap){overflow=true;break}
+     for(let cycle=lo;cycle<=hi;cycle++){
+      let k=cycle*N+i;if(k<=c.last)continue
+      let v={...c,last:k},key=table.name+'|'+c.origin+'|'+c.first+'|'+k
+      if(next.has(key))v.historyAmbiguous=true;next.set(key,v)
+      if(next.size>cap){overflow=true;break}
+     }
+     if(overflow)break
+    }
+    if(overflow)break
+   }
+   candidates=[...next.values()]
+  }
+  let verified=a.length>=2&&!overflow&&candidates.length===1&&!candidates[0].historyAmbiguous, c=verified?candidates[0]:null
+  let status=verified?'ALIGNED':overflow?'AMBIGUOUS_BUDGET':a.length<2?'INSUFFICIENT':candidates.length?'AMBIGUOUS':'NO_ALIGNMENT'
+  let win={segment:w.seg,from:first.t,to:last.t,status,table:c?.table.name||declared||'',candidateCount:overflow?null:candidates.length}
+  result.windows.push(win)
+  for(let e of a)result.byEvent.set(e,win)
+  // Interior complete schedule slots only. This is observation evidence,
+  // not a claim that the sender failed or that the logger was complete.
+  if(c){
+   let table=c.table,N=table.slots.length,seen=new Map()
+   for(let e of a)seen.set(e.id,(seen.get(e.id)||0)+1)
+   let nominal=new Map()
+   for(let [i,slot] of table.slots.entries()){
+    let n=Math.floor((c.last-i)/N)-Math.ceil((c.first-i)/N)+1
+    if(n<=0)continue
+    let id=slot.id??[...db.frames.values()].find(f=>f.name===slot.name)?.id
+    nominal.set(id,(nominal.get(id)||0)+n)
+   }
+   for(let [id,expected] of nominal){let observed=seen.get(id)||0
+    if(expected>observed)result.inventory.push({id,segment:w.seg,from:first.t,to:last.t,table:table.name,expected,observed,status:observed?'SLOT_NOT_OBSERVED':'ID_NOT_OBSERVED'})}
+  }
+ }
+ return result
+}
+function qualityOf(e,frame){
+ if(e.quality)return e.quality
+ if(e.err||e.type==='RTR')return ''
+ if(!Number.isFinite(e.t)||e.t<0)return 'INVALID_TIME'
+ if(e.declaredBytes!=null&&e.declaredBytes!==e.data.length)return 'DLC_MISMATCH'
+ if(frame&&frame.len!==e.data.length)return 'DB_LENGTH_MISMATCH'
+ return ''
+}
+function captureEvidence(events,dbFor,settings,skip){
+ let channels=new Map(),quality=new Map(),inventory=[],windows=[],alignment=new Map(),errors=[]
+ for(let [i,e] of events.entries()){
+  let db=dbFor(e.bus),q=qualityOf(e,db?.frames.get(e.id))
+  if(q)quality.set(e,q)
+  if(e.err)errors.push({e,i})
+  if(!channels.has(e.bus))channels.set(e.bus,[])
+  if(!e.err&&!q&&e.type!=='RTR')channels.get(e.bus).push(e)
+ }
+ if(settings)for(let [bus,es] of channels){
+  let db=dbFor(bus)
+  if(!db||!es.length)continue
+  if(db.kind==='LIN'){
+   let r=verifyLINChannel(es,db,settings,settings.plan.get(bus)||[])
+   windows.push(...r.windows.map(x=>({...x,bus})));inventory.push(...r.inventory.map(x=>({...x,bus})))
+   for(let [e,w] of r.byEvent)alignment.set(e,w)
+  }else{
+   let segments=new Map()
+   for(let e of es){let seg=e.segment??0;if(!segments.has(seg))segments.set(seg,[]);segments.get(seg).push(e)}
+   for(let [segment,a] of segments){let from=a[0].t,to=a.at(-1).t,seen=new Map()
+    for(let e of a){let k=seen.get(e.id);seen.set(e.id,{first:k?.first??e.t,last:e.t,count:(k?.count||0)+1})}
+    for(let f of db.frames.values()){
+     if(f.sendType!=='cyclic'||!(f.cycle>0))continue
+     let observed=seen.get(f.id),t= Math.max(settings.abs,f.cycle*settings.pct/100)
+     if(!observed&&to-from>f.cycle+t)inventory.push({bus,id:f.id,segment,from,to,expected:null,observed:0,status:'ID_NOT_OBSERVED'})
+     else if(observed&&to-observed.last>f.cycle+t)inventory.push({bus,id:f.id,segment,from:observed.last,to,expected:null,observed:observed.count,status:'TAIL_NOT_OBSERVED'})
+    }
+   }
+  }
+ }
+ return {quality,inventory,windows,alignment,errors,unparsed:skip?.size>0}
+}
+
 // Local timing settings and diagnostics. The manual gap limit is a fallback.
 const periodOn=log.field('周期自动校验|周期自動照合|Automatic cycle check',0,['启用|有効|On','关闭|無効|Off'])
 const periodAbs=log.field('最小容差 ms|最小許容差 ms|Absolute tolerance ms',1,'number')
 const periodPct=log.field('相对容差 %|相対許容差 %|Relative tolerance %',10,'number')
+const mappingConfirmed=log.field('已核对本次日志的通道与数据库版本|今回のログとDBバージョンを確認済み|Confirm channel/database revision for this capture',1,['已核对|確認済|Confirmed','未核对|未確認|Not confirmed'])
 const periodPlan=log.field('LIN 调度切换（可选）|LIN 切替指定（任意）|LIN schedule changes (optional)','','area',true)
 periodPlan.placeholder='LIN1,0,Normal\nLIN1,1000,Slow'
 periodPlan.rows=2
@@ -501,9 +637,13 @@ const periodLabels={
  OK:'正常|正常|OK',DEVIATION:'⚠ 周期偏差|⚠ 周期逸脱|⚠ Timing deviation',LOSS:'⚠ 疑似丢帧|⚠ 欠落疑い|⚠ Suspected loss',
  'SWITCH?':'⚠ 可能切换|⚠ 切替の可能性|⚠ Possible switch',SWITCH:'⚠ 指定切换边界|⚠ 指定切替境界|⚠ Declared switch boundary',
  PHASE:'⚠ 顺序不符|⚠ 順序不一致|⚠ Phase mismatch',AMBIGUOUS:'⚠ 多解待确认|⚠ 複数候補|⚠ Ambiguous',
- UNSCHEDULED:'⚠ 不在指定表|⚠ 指定表にない|⚠ Not in selected table',UNKNOWN:'未定义|未定義|Unknown'
+ TIMEBASE:'⚠ 时基不确定|⚠ 時間基準不明|⚠ Timebase uncertain',QUALITY:'⚠ 数据质量异常|⚠ データ品質異常|⚠ Data quality',UNVERIFIED:'⚠ LIN 全局调度未验证|⚠ LIN 全体未検証|⚠ LIN schedule unverified',UNSCHEDULED:'⚠ 不在指定表|⚠ 指定表にない|⚠ Not in selected table',UNKNOWN:'未定义|未定義|Unknown'
 }
 const periodReasons={
+ NONPOSITIVE:'重复时间或时基回退，不判正常|重複時刻・時間基準の戻り、判定不可|Duplicate or backward timestamp; no pass verdict',
+ LOSS_OR_MATCH:'合法间隔与漏帧解释同时成立|正規間隔と欠落の両方が成立|Valid interval and missing-frame explanations overlap',
+ CAPTURE_QUALITY:'采集含未解析或无效记录，不能判正常|未解析・無効レコードあり、正常判定不可|Capture contains unparsed or invalid records; no pass verdict',
+ CHANNEL_UNVERIFIED:'整条通道槽位或相位无法唯一确认|チャネル全体のスロット・位相が確定できない|Whole-channel slot alignment not verified',
  MATCH:'按预期顺序到达|期待順で受信|Matched expected sequence',
  OUTSIDE:'不在当前期望容差内；检查发送任务、总线负载、休眠或采集中断|許容差外。送信処理・バス負荷・スリープ・取得中断を確認|Outside tolerance; check sender task, bus load, sleep or capture interruption',
  OUTSIDE_AMBIG:'超出候选容差，但相位不唯一；需核对调度|候補の許容差外だが位相未確定。スケジュール確認|Outside candidate bands, phase uncertain; check schedule',
@@ -519,7 +659,7 @@ const periodReasons={
 }
 const periodText=r=>tr(periodLabels[r.status])
 function lookupDB(channel){
- return trace.demo?trace.sample?.kind===channel.replace(/\d+$/,'')?trace.sample:undefined:(databases.get(channel)||databases.get(channel.replace(/\d+$/,'')))
+ return trace.demo?trace.sample?.kind===channel.replace(/\d+$/,'')?trace.sample:undefined:(String(mappingConfirmed.value)==='0'&&databases.get(channel)?.schema===2&&databases.get(channel)?.sha256?databases.get(channel):undefined)
 }
 function timingSettings(){
  let abs=number(periodAbs),pct=number(periodPct)
@@ -530,10 +670,19 @@ function timingSettings(){
 }
 function cycleGroup(g,settings){
  let [channel,id]=g.k.split(' '),database=lookupDB(channel),frame=database?.frames.get(id)
- let profiles=periodProfiles(database,frame),plan=settings.plan.get(channel)||[]
+ let profiles=periodProfiles(database,frame),plan=settings.plan.get(channel)||[],alignedTables=new Set(g.points.map(e=>trace.integrity?.alignment.get(e)).filter(w=>w?.status==='ALIGNED').map(w=>w.table)),mixedTypes=new Set(g.points.map(e=>e.type||'DATA')).size>1
+ if(channel.startsWith('LIN')&&!plan.length&&alignedTables.size===1)profiles=profiles.filter(p=>alignedTables.has(p.name))
  let tracker=makePeriodTracker(profiles,settings,plan),rows=[],prior=null
  for(let e of g.points){
+  if(prior&&(prior.segment??0)!==(e.segment??0)){tracker=makePeriodTracker(profiles,settings,plan);prior=null}
   let r=tracker(e.t)
+  if(r&&r.status==='OK'&&r.expected!=null&&Math.max(e.resolution||0,prior?.resolution||0)>=r.expected){r={...r,status:'TIMEBASE',miss:null,jitter:false,note:'NONPOSITIVE'}}
+  if(r&&channel.startsWith('LIN')&&r.status!=='SWITCH'&&trace.integrity?.alignment.get(e)?.status!=='ALIGNED'){
+   r={...r,status:'UNVERIFIED',miss:null,jitter:false,note:'CHANNEL_UNVERIFIED'}
+  }
+  if(r&&['OK','LOSS','DEVIATION'].includes(r.status)&&(mixedTypes||trace.integrity?.unparsed||trace.integrity?.quality.size)){
+   r={...r,status:'QUALITY',miss:null,jitter:false,note:'CAPTURE_QUALITY'}
+  }
   if(r){Object.assign(r,{e,prior,group:g.k,frame:frame?.name||'',db:database?.file||(trace.demo?'Demo':'')})
    rows.push(r)}
   prior=e
@@ -554,7 +703,7 @@ function renderPeriods(groups,all,graph,settings,events){
   let box=E('div'),v=E('strong',value);box.style.cssText='background:#071621;padding:10px;border-radius:6px';v.style.cssText='display:block;font-size:24px;color:'+col
   box.append(v,E('small',tr(title)));a.append(box)
  }p.append(a)
- p.append(E('p',tr('橙色 = 疑似周期问题或切换，红色 = 日志错误。丢帧和原因均为线索，不是根因结论。丢帧行的期望值为跨越的多个间隔之和。未出现的 ID、首尾截断不计丢帧。|橙=周期問題または切替候補、赤=ログエラー。欠落・原因は手掛かりであり断定しません。欠落行の期待値は複数間隔の合計。未出現IDと記録両端は対象外。|Amber = timing issue or switch candidate; red = logged error. Loss and cause are clues, not conclusions. For loss rows, expected gap is the sum of crossed intervals. Entirely absent IDs and capture edges are excluded.').trim()))
+ p.append(E('p',tr('橙色 = 疑似周期问题或切换，红色 = 日志错误。丢帧和原因均为线索，不是根因结论。丢帧行的期望值为跨越的多个间隔之和。未观测 ID 和尾部静默单独显示，不计为确认丢帧。|橙=周期問題または切替候補、赤=ログエラー。欠落・原因は手掛かりであり断定しません。欠落行の期待値は複数間隔の合計。未観測IDと末尾の無通信は別表示、欠落確定ではありません。|Amber = timing issue or switch candidate; red = logged error. Loss and cause are clues, not conclusions. For loss rows, expected gap is the sum of crossed intervals. Unobserved IDs and tail silence are separate evidence, not confirmed loss.').trim()))
  const exportBtn=E('button',tr('导出周期诊断 Excel|周期診断 Excel 出力|Export cycle diagnostics Excel'))
  p.append(exportBtn)
  const headings=['Bus','ID','Dir','Frame','DB','设计周期序列 ms|設計間隔列 ms|Nominal sequence ms','间隔数|間隔数|Intervals','正常|正常|OK','待确认|要確認|Review','疑似丢帧|欠落疑い|Suspected lost','Min ms','Mean ms','Max ms','Max abs jitter ms','RMS jitter ms','抖动样本数|ジッタ件数|Jitter samples']
@@ -563,21 +712,29 @@ function renderPeriods(groups,all,graph,settings,events){
   return [ch,id,dir,a.frame?.name||'',a.db?.file||(trace.demo?'Demo':''),a.profiles.map(p=>p.name+': '+p.seq.map(periodRound).join(' → ')).join(' / '),s.measured,s.ok,s.alerts,s.miss,s.min,s.mean,s.max,s.maxJitter,s.rms,s.jitterN]
  })
  const detailHead=['#','Bus','ID','Dir','Frame','DB','前一帧 ms|前フレーム ms|Previous ms','当前帧 ms|現在フレーム ms|Current ms','实际 ms|実測 ms|Actual ms','期望 ms|期待 ms|Expected ms','容差 ms|許容差 ms|Tolerance ms','偏差 ms|偏差 ms|Deviation ms','疑似丢帧|欠落疑い|Suspected lost','判定|判定|Status','候选调度|候補テーブル|Candidate table','原因线索|原因の手掛かり|Diagnostic clue','前一数据|前データ|Previous payload','当前数据|現データ|Current payload','期间同通道错误数|間隔内同一CHエラー数|Same-channel errors in gap','首个相关错误|最初の関連エラー|First correlated error']
- const row=r=>[r.index,...r.group.split(' '),r.frame,r.db,periodRound(r.prior.t),periodRound(r.e.t),r.actual,r.expected,r.tol,r.delta,r.miss,periodText(r),r.source,tr(periodReasons[r.note]),hexdata(r.prior.data),hexdata(r.e.data),r.busErrors,r.firstBusError?periodRound(r.firstBusError.t)+' ms · '+r.firstBusError.err:'']
+ const row=r=>[r.index,...r.group.split(' '),r.frame,r.db,periodRound(r.prior.t),periodRound(r.e.t),r.actual,r.expected,r.tol,r.delta,r.miss,periodText(r),r.source,tr(periodReasons[r.note])+(r.alternatives?' · '+r.alternatives.join(' / '):''),hexdata(r.prior.data),hexdata(r.e.data),r.busErrors,r.firstBusError?periodRound(r.firstBusError.t)+' ms · '+r.firstBusError.err:'']
  const clean=r=>r.map(x=>x??'')
  let alerts=all.filter(r=>periodAlert(r.status))
  exportBtn.onclick=()=>{
   exportBtn.disabled=true
   try{
-   let meta=[['Setting','Value'],['Tolerance ms',settings.abs],['Tolerance %',settings.pct],['Max suspected losses per gap',settings.maxMissing],['Scope',bus.value+' / '+id.value],['Schedule overrides',periodPlan.value],['Trace',trace.demo?'Demo':file.files[0]?.name||''],['Note','Suspected only; no leading/trailing or entirely absent frames. Jitter excludes uncertain phase, losses and switches.']]
-   let sheets=[['Settings',meta],['Summary',[headings.map(tr),...summaries.map(clean)]],['Intervals',[detailHead.map(tr),...all.map(r=>clean(row(r)))]],['Alerts',[detailHead.map(tr),...alerts.map(r=>clean(row(r)))]]]
+   let meta=[['Setting','Value'],['Tolerance ms',settings.abs],['Tolerance %',settings.pct],['Max suspected losses per gap',settings.maxMissing],['Scope',bus.value+' / '+id.value],['Schedule overrides',periodPlan.value],['Trace',trace.demo?'Demo':file.files[0]?.name||''],['Note','Suspected only; unobserved IDs/slots separately reported, no confirmed losses. Jitter excludes uncertain phase, losses and switches.']]
+   let rawHead=['Index','Source','Position kind','Record/offset','Segment','Time ms','Raw time','Unit','Bus','ID','IDE','Dir','Type','DLC','Declared bytes','Actual bytes','Payload','Error','Quality','Raw record']
+   let rawRow=(e,i)=>[i,e.source||trace.source||'Demo',e.position||'',e.record??'',e.segment??0,e.t,e.rawTime??e.t,e.timeUnit||'ms',e.bus,e.id,e.ide||'',e.dir,e.type||(e.err?'ERROR':'DATA'),e.dlc??e.data.length,e.declaredBytes??e.data.length,e.data.length,hexdata(e.data),e.err,trace.integrity?.quality.get(e)||'',e.raw||'']
+   meta.push(['Schema','13.1 candidate'],['Evidence scope','RawEvidence and RawErrors: entire capture; intervals: selected scope'],['Capture segments',trace.segments||1],['Source size',trace.sourceSize??''],['Source SHA-256',trace.sha256||'Unavailable'],['Database binding',trace.demo?'Demo':String(mappingConfirmed.value)==='0'?'Confirmed by operator':'Unconfirmed'])
+   for(let channel of new Set(events.map(e=>e.bus))){let db=lookupDB(channel);meta.push(['Database '+channel,db?db.file+' | '+(db.sha256||'Demo'):'Unverified / none'])}
+   let sheets=[['Settings',meta],['Summary',[headings.map(tr),...summaries.map(clean)]],['Intervals',[detailHead.map(tr),...all.map(r=>clean(row(r)))]],['Alerts',[detailHead.map(tr),...alerts.map(r=>clean(row(r)))]],
+   ['RawErrors',[rawHead,...(trace.integrity?.errors||[]).map(({e,i})=>rawRow(e,i))]],['RawEvidence',[rawHead,...events.map(rawRow)]],
+   ['ParseCoverage',[['Source','Position','Record','Disposition','Reason','Event index','Raw'],...(trace.evidence||[]).map(x=>[x.source,x.position,x.index,x.disposition,x.reason||'',x.event??'',x.raw])]],
+   ['Unobserved',[['Bus','ID','Segment','From ms','To ms','Table','Expected slots','Observed','Status'],...(trace.integrity?.inventory||[]).map(x=>[x.bus,x.id,x.segment,x.from,x.to,x.table||'',x.expected??'',x.observed,x.status])]],
+   ['ScheduleAlignment',[['Bus','Segment','From ms','To ms','Table','Status','Candidates'],...(trace.integrity?.windows||[]).map(x=>[x.bus,x.segment,x.from,x.to,x.table,x.status,x.candidateCount??''])]]]
    let a=E('a');a.href=URL.createObjectURL(window.workbook(sheets,{numeric:true}));a.download='Ben-cycle-diagnostics.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   }catch(err){log.msg(tr('导出失败；缩小筛选范围后重试。|出力失敗。絞り込んで再試行。|Export failed; narrow the filter and retry.'),true)}
   finally{exportBtn.disabled=false}
  }
  if(summaries.length)log.table(headings,summaries.map(clean),true)
  const caption=E('h4',tr('周期异常 · 点击定位波形|周期異常 · クリックで波形へ|Timing alerts · locate on waveform'));log.out.append(caption)
- if(!alerts.length)log.out.append(E('p',counts.known?tr('未发现周期异常（仅限可校验间隔）。|照合可能な間隔に異常なし。|No timing alerts among checkable intervals.'):tr('没有可校验周期；先导入对应的 LDF 或 DBC。|周期照合不可。対応LDF/DBCを読込。|No checkable cycle; import the matching LDF or DBC.')))
+ if(!alerts.length)log.out.append(E('p',counts.known?tr('已校验间隔无告警，不代表整条总线正常。|照合区間に警告なし。バス全体の正常を示さない。|No alerts in checked intervals; not a whole-bus pass.'):tr('没有可校验周期；先导入对应的 LDF 或 DBC。|周期照合不可。対応LDF/DBCを読込。|No checkable cycle; import the matching LDF or DBC.')))
  else log.table(['#','Bus','ID','Dir','ms','实际 ms|実測 ms|Actual ms','期望 ms|期待 ms|Expected ms','偏差 ms|偏差 ms|Deviation ms','判定|判定|Status','同通道错误|同一CHエラー|Channel errors','线索|手掛かり|Clue'],alerts.slice(0,150).map(r=>{
   let b=E('button','#'+r.index);b.onclick=()=>graph(r.index,true)
   return [b,...r.group.split(' '),periodRound(r.e.t),r.actual??'—',r.expected??'—',r.delta??'—',periodText(r),r.busErrors,tr(periodReasons[r.note])]
@@ -827,7 +984,7 @@ for(let [,n,w,rx] of block('Signals').matchAll(/(\w+)\s*:\s*(\w+)\s*,\s*(?:\{[^}
 for(let [,n,id,tx] of block('Frames').matchAll(/(\w+)\s*:\s*(0x[\da-f]+|\d+)\s*,\s*(\w+)/gi)){
 let g=frames.get(H(+id));if(g){g.tx=tx;for(let d of g.signals)d.rx=receivers.get(d.name)}}
 for(let [,n,id,body] of block('Diagnostic_frames').matchAll(/(\w+)\s*:\s*(0x[\da-f]+|\d+)\s*\{([^{}]*)\}/gi)){
-let g=frame(H(+id),n,8);g.tx=+id===60?master:'—'
+let g=frame(H(+id),n,8);g.conditional=true;g.tx=+id===60?master:'—'
 for(let [,name,bit] of body.matchAll(/(\w+)\s*,\s*(0x[\da-f]+|\d+)\s*;/gi)){
 let d=field(name,+bit,8);if(valid(g,d))g.signals.push(d)}}
 for(let [,name,body] of block('Schedule_tables').matchAll(/(\w+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)){
@@ -835,7 +992,11 @@ let slots=[],time=0,partial=false
 for(let item of body.split(';').map(s=>s.trim()).filter(Boolean)){
 let m=item.match(/^([\s\S]+?)\s+delay\s+(\d*\.?\d+)\s*ms$/i)
 if(!m||!(+m[2]>0)){partial=true;break}
-slots.push({name:m[1].trim(),at:time,delay:+m[2]});time=+(time+Number(m[2])).toFixed(8)}
+let slotName=m[1].trim(),definition=[...frames.values()].find(g=>g.name===slotName)
+let conditional=!!definition?.conditional||['Sporadic_frames','Event_triggered_frames'].some(b=>new RegExp('\\b'+slotName.replace(/[^\w]/g,'')+'\\s*:').test(block(b)))||/\{|MasterReq|SlaveResp|Assign|FreeFormat|NodeSetting|SaveConfiguration/i.test(slotName)
+let slotType=definition&&!conditional?'unconditional':conditional?'conditional':'unknown'
+if(slotType!=='unconditional')partial=true
+slots.push({name:slotName,at:time,delay:+m[2],type:slotType,id:definition?.id});time=+(time+Number(m[2])).toFixed(8)}
 schedules.push({name,slots,time,partial})}
 
 
@@ -863,11 +1024,17 @@ let defaultCycle=/^\s*BA_DEF_\s+BO_\s+"GenMsgCycleTime"\s+/m.test(text)?Number(t
 if(Number.isFinite(defaultCycle)&&defaultCycle>0)for(let g of frames.values())g.cycle=defaultCycle
 for(let [,id,cycle] of text.matchAll(/^\s*BA_\s+"GenMsgCycleTime"\s+BO_\s+(\d+)\s+([\d.]+)\s*;/gm)){
 let g=frames.get(idOf(+id));if(g)g.cycle=+cycle}
+let sendEnum=text.match(/^\s*BA_DEF_\s+BO_\s+"GenMsgSendType"\s+ENUM\s+([^;]+);/m)
+let sendNames=sendEnum?[...sendEnum[1].matchAll(/"([^"]*)"/g)].map(m=>m[1]):[]
+let sendDefault=text.match(/^\s*BA_DEF_DEF_\s+"GenMsgSendType"\s+("[^"]*"|\d+)\s*;/m)?.[1]
+const classifySend=x=>{let label=x?.startsWith('"')?x.slice(1,-1):sendNames[Number(x)];return !sendEnum||!sendNames.includes(label)?'unknown':/^(cyclic|periodic|cycle)$/i.test(label)?'cyclic':/^(event|onchange|onwrite|triggered)$/i.test(label)?'event':/cyclic|periodic|cycle/i.test(label)?'mixed':'unknown'}
+for(let g of frames.values())g.sendType=classifySend(sendDefault)
+for(let [,rawId,value] of text.matchAll(/^\s*BA_\s+"GenMsgSendType"\s+BO_\s+(\d+)\s+("[^"]*"|\d+)\s*;/gm)){let g=frames.get(idOf(+rawId));if(g)g.sendType=classifySend(value)}
 for(let g of frames.values()){
 g.signals=g.signals.filter(d=>{if(exclude.has(g.id+'/'+d.name)||d.mux!=null&&(!g.selector||exclude.has(g.id+'/'+g.selector.name))){skips++;return false}
 if(d.mux!=null)d.selector=g.selector;return true})}}
 for(let g of frames.values())total+=g.signals.length
-if(!total)bad('没有可解析的信号，原数据库保持不变|信号なし。既存の定義を維持|No supported signals. Existing database unchanged.')
+if(!frames.size)bad('没有可解析的报文|フレームなし|No supported frames')
 return {frames,skips,total,kind,schedules}}
 function bitsOf(d,e){
 let x=0
@@ -887,17 +1054,17 @@ dbChannel.placeholder=tr('可选 · LIN1 / CAN1|任意 · LIN1 / CAN1|Optional �
 dbInput.setAttribute('aria-label','LDF / DBC');dbChannel.setAttribute('aria-label','Database channel')
 dbPanel.style.cssText='border:1px solid #264858;border-radius:10px;padding:14px;margin:10px 0 20px'
 let grid=E('div');grid.className='fields';grid.append(dbInput,dbChannel)
-dbPanel.append(E('small','LDF / DBC  ·  LOCAL'),E('p',tr('可直接浏览数据库，或加载日志自动绘图。通道可选，请在导入前填写。留空适用于同类总线。同一范围再次导入会替换。仅保存在此浏览器。|必要なら先にチャネルを指定。空欄は同種バス共通。同じ範囲への再読込で更新。このブラウザ内に保存。|Optionally set a channel before import. Blank applies to that bus type. Import again to replace. Stored in this browser only.')),grid,dbList,dbMessage)
+dbPanel.append(E('small','LDF / DBC  ·  LOCAL'),E('p',tr('浏览可留空。诊断须导入具体通道（如 LIN1），每次日志加载后确认版本。旧库需重载。同一范围再次导入会替换；仅本地保存。|閲覧は空欄可。診断はチャネル別DBを読込、ログごとに版を確認。旧DBは再読込。同じ範囲は上書き、ローカル保存のみ。|Blank is for browsing only. Diagnostics require an exact channel and revision confirmation per capture. Re-import legacy DBs. Re-import replaces the same scope; local storage only.')),grid,dbList,dbMessage)
 log.form.before(dbPanel)
 let updateExplorer;function dbRender(){
 updateExplorer?.()
 dbList.replaceChildren()
 for(let [key,d] of databases){
 let row=E('div'),b=E('button',tr('移除|削除|Remove'))
-row.append(E('span',key+' · '+d.file+' · '+d.total+tr(' 个信号| 信号| signals')+(d.skips?' · '+tr('跳过 |除外 |skipped ')+d.skips:'')+'  '),b)
+row.append(E('span',key+' · '+d.file+' · '+(d.schema===2&&d.sha256?'SHA-256 '+d.sha256.slice(0,12):tr('旧库，需重载|旧DB、再読込|Legacy, re-import'))+' · '+d.total+tr(' 个信号| 信号| signals')+(d.skips?' · '+tr('跳过 |除外 |skipped ')+d.skips:'')+'  '),b)
 b.onclick=async()=>{try{if(storeDB)await persist(key,null);databases.delete(key);dbMessage.textContent='';updateDB()}catch{dbMessage.textContent=tr('移除失败|削除失敗|Remove failed')}}
 dbList.append(row)}}
-function updateDB(){dbRender();if(trace){trace.scope=null;refresh()}}
+function updateDB(){mappingConfirmed.value=1;dbRender();if(trace){trace.scope=null;refresh()}}
 let storeDB
 function persist(key,value){return new Promise((ok,no)=>{
 if(!storeDB){no();return}
@@ -922,7 +1089,8 @@ if(!kind||f.size>8388608||ch&&!new RegExp('^'+kind+'[0-9]+$').test(ch))bad('检�
 let buf=await f.arrayBuffer(),txt
 try{txt=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch{txt=new TextDecoder('windows-1252').decode(buf)}
 let db=parseDefs(txt,kind),k=ch||kind
-db.file=f.name
+db.file=f.name;db.schema=2;db.sha256=globalThis.crypto?.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),x=>x.toString(16).padStart(2,'0')).join(''):null
+mappingConfirmed.value=1
 if(storeDB)await persist(k,db)
 else dbMessage.textContent=tr('仅本次有效|今回のみ|Session only')
 databases.set(k,db);dbPanel.dataset.latest=k
@@ -933,7 +1101,7 @@ let matches=[],missing=0
 for(let g of items){
 let [channel,id]=g.k.split(' '),db=lookupDB(channel),frame=db?.frames.get(id)
 g.defs=[]
-if(!frame||!g.points.length)continue
+if(!frame||!g.points.length||new Set(g.points.map(e=>e.type||'DATA')).size>1)continue
 if(!g.points.some(e=>e.data.length===frame.len)){missing++;continue}
 g.frame=frame.name
 for(let d of frame.signals){
@@ -958,13 +1126,14 @@ if(!trace)bad('请选择文件或载入示例|ファイルまたは例を選択|
 let {events,skip}=trace,L=number(limit),s=id.value.trim().replace(/^0x/i,'').toUpperCase(),ch=bus.value.trim().toUpperCase(),pg=number(page)
 if(L<0||pg<1||!Number.isInteger(pg)||s&&!/^[\dA-F]+X?$/.test(s))bad()
 trace.dispose?.();let groups=new Map(),stats=new Map(),prev=new Map(),rows=[],issues=[],errors=0,gaps=0
-const auto=periodOn.value==='0',settings=auto?timingSettings():null,indices=new Map(),errorTimes=new Map(),selected=[]
+const auto=String(periodOn.value)==='0',settings=auto?timingSettings():null,indices=new Map(),errorTimes=new Map(),selected=[]
 trace.cycleByEvent=new Map()
+trace.integrity=captureEvidence(events,lookupDB,settings,skip)
 events.forEach((a,i)=>{
-let key=a.bus+' '+a.id+' '+a.dir,dt='',issue=a.err
-if(issue){let list=errorTimes.get(a.bus)||[];list.push(i);errorTimes.set(a.bus,list)}
-if(!issue){if(prev.has(key))dt=+(a.t-prev.get(key)).toFixed(5);prev.set(key,a.t)}
-if(ch&&ch!==a.bus||s&&s.replace(/^0+(?=.)/,'')!==a.id.toUpperCase().replace(/^0+(?=.)/,''))return
+let key=a.bus+' '+a.id+' '+a.dir,dt='',issue=a.err||trace.integrity.quality.get(a)||(a.type==='RTR'?'RTR':'')
+if(a.err){let list=errorTimes.get(a.bus)||[];list.push(i);errorTimes.set(a.bus,list)}
+if(!issue){let prior=prev.get(key);if(prior&&(a.segment??0)===(prior.segment??0))dt=+(a.t-prior.t).toFixed(5);prev.set(key,a)}
+if(ch&&ch!==a.bus||s&&!a.err&&s.replace(/^0+(?=.)/,'')!==a.id.toUpperCase().replace(/^0+(?=.)/,''))return
 let g=groups.get(key)
 if(!g){g={k:key,points:[],first:a.t,last:a.t,changes:new Set(),width:0,faults:0};groups.set(key,g)}
 g.last=a.t
@@ -975,7 +1144,7 @@ let stat=stats.get(key)
 if(!stat){stat=[a.bus,a.id,a.dir,0,0,null,null];stats.set(key,stat)}
 if(issue)stat[4]++
 else{stat[3]++;if(dt!==''){stat[5]=Math.min(stat[5]??dt,dt);stat[6]=Math.max(stat[6]??dt,dt)}}
-if(issue)errors++
+if(a.err)errors++
 indices.set(a,i);selected.push([i,dt,issue])})
 let periodRows=[]
 function upper(a,n){let l=0,h=a.length;while(l<h){let m=(l+h)>>1;if(a[m]<=n)l=m+1;else h=m}return l}
@@ -991,11 +1160,20 @@ for(let [i,dt,issue] of selected){
  if(issue)issues.push([i,a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue])
  if(!+mode.value||issue)rows.push([i,dt,issue])
 }
-log.msg((trace.format?trace.format+' · ':'')+tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+'  ·  '+tr('备用阈值告警|共通上限警告|Fallback gap alerts')+' ('+L+' ms) × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
+log.msg((trace.format?trace.format+' · ':'')+tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+' / '+trace.integrity.errors.length+' ('+tr('通道范围 / 全日志|CH範囲 / 全ログ|Channel scope / entire capture')+')'+'  ·  '+tr('备用阈值告警|共通上限警告|Fallback gap alerts')+' ('+L+' ms) × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
 if(!events.length)log.msg(tr('未解析到支持的帧。请检查日志格式或导出十六进制 ASC / TRC。|対応フレームなし。形式を確認するか HEX ASC / TRC で出力してください。|No supported frames. Verify the format or export hex ASC / TRC.'),true)
+const integrity=trace.integrity
+log.out.append(E('p',tr('V13.1 RC1 · 审查候选版，禁止作为单独验收依据|V13.1 RC1 · レビュー候補版、単独の受入判定に使用不可|V13.1 RC1 · Review candidate, not a standalone acceptance verdict')))
+log.out.append(E('h4',tr('数据质量与诊断证据|データ品質と診断根拠|Data quality and diagnostic evidence')))
+log.out.append(E('p',tr('仅检查已观测记录；没有根因或整车正常判定。未解析/无效记录、时基回退、未确认数据库均限制结论。|観測記録のみ。根本原因や車両正常の判定ではありません。未解析・無効・時刻戻り・未確認DBは判定を制限します。|Observed records only; not a root-cause or whole-vehicle pass verdict. Unparsed/invalid records, time resets and unconfirmed databases limit conclusions.')))
+log.out.append(E('p','Quality flags: '+integrity.quality.size+' · Segments: '+(trace.segments||1)+' · Raw error events: '+integrity.errors.length))
+if(!trace.demo&&String(mappingConfirmed.value)!=='0')log.out.append(E('p',tr('数据库未确认：不自动解码或判周期。请按具体通道重新导入并核对版本。|DB未確認。自動デコード・周期判定なし。チャネル別に再読込し版を確認してください。|Database unconfirmed: no automatic decoding or timing verdict. Import by exact channel and verify revision.')))
+if(integrity.windows.length)log.table(['Bus','Segment','From ms','To ms','调度表|テーブル|Schedule','槽位匹配（非正常判定）|スロット照合（正常判定ではない）|Slot alignment (not pass)','候选数|候補数|Candidates'],integrity.windows.map(x=>[x.bus,x.segment,x.from,x.to,x.table,x.status,x.candidateCount??'—']),false)
+if(integrity.inventory.length){log.out.append(E('h4',tr('未观测报文/槽位（不是确认丢帧）|未観測フレーム/スロット（欠落確定ではない）|Unobserved IDs/slots (not confirmed loss)')));log.table(['Bus','ID','From ms','To ms','期望槽位|予定スロット|Expected slots','实际观测|観測数|Observed','状态|状態|Status'],integrity.inventory.map(x=>[x.bus,x.id,x.from,x.to,x.expected??'—',x.observed,x.status]),false)}
 let graph
 if(auto)renderPeriods(groups,periodRows,(j,p)=>graph?.(j,p),settings,events)
-graph=mountScope(events,issues,groups,ch+'/'+s+'/'+L+'/'+periodOn.value+'/'+periodAbs.value+'/'+periodPct.value+'/'+periodPlan.value,j=>show(j))
+graph=(trace.segments||1)>1?(j=>show(j)):mountScope(events,issues,groups,ch+'/'+s+'/'+L+'/'+periodOn.value+'/'+periodAbs.value+'/'+periodPct.value+'/'+periodPlan.value,j=>show(j))
+if((trace.segments||1)>1)log.out.append(E('p',tr('检测到时基回退；波形暂停，原始记录保留。|時刻戻りを検出。波形停止、原記録保持。|Timestamp reset detected; waveform disabled, source records retained.')))
 log.out.append(E('p',tr('Δt 按通道、ID、方向比较相邻有效帧。点击异常定位查看全总线上下文。|Δt は同一チャネル・ID・方向の正常フレーム間隔。前後の全チャネルを確認できます。|Δt compares valid frames by channel, ID and direction. Select alerts to inspect nearby traffic across channels.')))
 if(stats.size){log.out.append(E('h4',tr('通道与 ID 统计 · 不受仅异常开关影响|チャネルと ID 別集計・異常のみの設定を除く|Channel and ID summary · includes normal traffic')))
 log.table(['Bus','ID','Dir','Frames','Errors','Min ms','Max ms'],[...stats.values()].map(r=>r.map(x=>x??'–')),true)}
@@ -1006,7 +1184,7 @@ const detail=E('div');let scope=log.out.querySelector('.signalScope');if(scope)s
 function show(j){detail.replaceChildren(E('h4',tr('事件前后 ± 5 帧|前後 5 フレーム|Context ± 5 frames')))
 let r=trace.cycleByEvent.get(events[j])
 if(r){detail.append(E('p',periodText(r)+' · '+tr(periodReasons[r.note])+' · '+tr('同通道间隔内错误：|間隔内の同一CHエラー: |Same-channel errors in gap: ')+r.busErrors+(r.firstBusError?' ('+periodRound(r.firstBusError.t)+' ms · '+r.firstBusError.err+')':'')+' · '+periodRound(r.prior.t)+' → '+periodRound(r.e.t)+' ms'));detail.append(E('p',hexdata(r.prior.data)+' → '+hexdata(r.e.data)))}
-for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],x=E('div',(k===j?'▶ ':'')+a.t.toFixed(5)+' ms  '+a.bus+' '+a.id+' '+a.dir+' '+a.err+' '+hexdata(a.data));x.style.cssText='overflow-wrap:anywhere;font:14px/1.8 monospace;color:'+(k===j?'#ffc484':'#bcdbed');detail.append(x)}}
+for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],x=E('div',(k===j?'▶ ':'')+(a.record!=null?'['+a.position+' '+a.record+' · S'+a.segment+'] ':'')+a.t.toFixed(5)+' ms  '+a.bus+' '+a.id+' '+a.dir+' '+a.err+' '+hexdata(a.data));x.style.cssText='overflow-wrap:anywhere;font:14px/1.8 monospace;color:'+(k===j?'#ffc484':'#bcdbed');detail.append(x)}}
 if(issues.length){
 show(issues[0][0]);let table=issueTable
 issues.slice(0,150).forEach(([j],i)=>{let btn=E('button','#'+j);btn.onclick=()=>graph(j);table.rows[i+1].cells[0].replaceChildren(btn)})}
@@ -1055,10 +1233,10 @@ events.sort((a,b)=>a.t-b.t)
 trace={events,skip:new Map(),demo:true,sample}
 periodPlan.value='LIN1,0,Normal\nLIN1,200,Slow';present()})
 let refresh=log.run(present)
-function reset(){id.value=bus.value='';mode.value=0;page.value=1;limit.value=0;periodPlan.value=''}
+function reset(){mappingConfirmed.value=1;id.value=bus.value='';mode.value=0;page.value=1;limit.value=0;periodPlan.value=''}
 file.onchange=log.run(async current=>{trace?.dispose?.();trace=null;reset();if(!file.files.length)return
 log.msg(tr('读取中…|読込中…|Reading…'));let [t]=await Promise.all([parse(file.files[0]),dbReady]);if(current()){trace=t;refresh();log.out.querySelector('.signalScope')?.scrollIntoView({block:'start'})}})
-for(let x of [id,bus,limit,mode,page,periodOn,periodAbs,periodPct,periodPlan])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
+for(let x of [id,bus,limit,mode,page,periodOn,periodAbs,periodPct,periodPlan,mappingConfirmed])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
 log.action('筛选|適用|Apply',present)
 log.action('载入故障示例|異常例|Demo trace',async current=>{
 trace?.dispose?.();file.value='';reset();limit.value=15
