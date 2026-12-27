@@ -14,4 +14,50 @@ Press / to search. Stage checks are illustrative, based on [VDA QMC PAM 4.0](htt
 
 ## Portfolio
 
-Career, selected cases, technical map and hobbies are in portfolio.js and portfolio.css. The [AI journal](https://hasirqi.github.io/ben-embedded-lab/#panorama) is native to this site. The historical aggregate is fixed. Public weekly notes live in ai-weeks.json. Newest first, one entry per period. Use ISO start/date, a list of account numbers (1–10), and zh, ja, en arrays with six plain strings each (title, question, work, evidence, reflection, next). No private chat transcripts, secrets, work materials or personal records. Local ideas are never sent to GitHub.\n
+Career, selected cases, technical map and hobbies are in portfolio.js and portfolio.css. The [AI journal](https://hasirqi.github.io/ben-embedded-lab/#panorama) is native to this site. The historical aggregate is fixed. Public weekly notes live in ai-weeks.json. Newest first, one entry per period. Use ISO start/date, a list of account numbers (1–10), and zh, ja, en arrays with six plain strings each (title, question, work, evidence, reflection, next). No private chat transcripts, secrets, work materials or personal records. Local ideas are never sent to GitHub.
+
+## Bus Diagnostics V14.0
+
+汽车 CAN / LIN 通信故障快速初步排查工具。适用于客户故障包的入口分析与证据定位，**不是 CANoe/CANalyzer 的替代品，也不能作车辆正常、安全或故障根因确认**。开发及回归测试使用完全虚构的数据，实际项目需核对原始记录、LDF/DBC、配置、工况、采集过滤器及专业工具结果。
+
+## 使用方法（Windows / Mac/Linux）
+
+- 在线打开 GitHub Pages 的 CANoe 日志工具（`?tool=canoe#bench`）。也可解压整站离线包（不要直接在 ZIP 内打开 HTML），推荐 Chrome / Edge。
+- 离线版：双击 `index.html`。如本地文件模式无法使用浏览器的持久数据库或 SHA-256，建议在已安装 Python 的本地目录内执行 `python3 -m http.server 8765 --bind 127.0.0.1`，访问本机 `http://localhost:8765/index.html?tool=canoe#bench`。
+- 在“故障包快速排查”选择 ZIP，或同时选择日志、LDF/DBC、可选规则 JSON。打开所需日志，先观察原始总线错误。每个日志独立、不可自动对齐时基；候选数据库必须逐通道按项目版本确认。每次换日志重新确认。
+- 自动检查已确认数据库的可解码信号、显式故障状态、物理范围、枚举/编码未覆盖、数值及状态变化，并保留通信周期、调度、抖动、疑似漏观测与原始记录。
+- 需要评价控制要求时，展开 V14 项目规则，导入/编辑 JSON，**核对项目和工况后**点击“应用诊断规则”。规则在本次日志内生效，换日志、换数据库/确认状态或修改调度及周期配置后不可自动沿用。
+- 点击具体证据编号定位波形或原始记录。时基回退时禁用跨段波形，保留源记录。V13.1 初步定位报告及原周期 Excel 继续可用，V14 信号报告独立导出。
+- 报告中的“未观测”“不确定”“异常线索”“已评价范围无异常线索”含义不同，均不能直接推定 ECU 损坏、系统正常或根因。
+
+**V14 规则、判定语义、配置样例：** [V14-rule-guide.md](V14-rule-guide.md)
+
+## 数据与边界
+
+客户日志、故障包、规则与报告在当前浏览器本地处理，不上传；仅单独导入的 LDF/DBC 可能保存在当前浏览器 origin 的 IndexedDB。不会把任何客户文件加入整站公开离线包。ZIP 最大 128 MiB、单日志最大 64 MiB、日志最多 300,000 帧、8,192 个通道/ID/方向组合；DBC/LDF 最大 8 MiB；压缩包防路径穿越、加密、CRC 错误和解压膨胀。规则最多 64 条、JSON 最多 131,072 字符（512 KiB 文件上限），信号扫描与证据也有明确预算/省略计数，超限不能判正常。
+
+支持已有 V13.1 BLF / ASC / TRC / candump 文本范围，不承诺支持所有厂商日志对象、DBC/LDF 扩展及完整 ECU 应用层。不能仅从计数器名字、非零值或相关性推断故障，不能从日志复原 OEM 软件逻辑或证明因果。暂不自动融合多个日志，不解析任意客户文档；V15 计划进一步完善大文件、故障工作台、对比及证据报告。
+
+## 日本語
+
+ZIP またはログと LDF/DBC を選択し、個別ログのチャネルとDB版を確認後に信号・周期を評価します。プロジェクトルール JSON は端末内で明示的に適用。欠落疑い・異常所見・未評価は根本原因の断定ではありません。波形と原記録および専用ツールで必ず再確認してください。詳細は [V14-rule-guide.md](V14-rule-guide.md)。
+
+## English
+
+Open a ZIP or select capture/database files, select one capture, and explicitly verify the database revision for each channel. Inspect automatic signal coverage and observed communication clues, then review and apply optional project-specific JSON rules. All capture/diagnostic processing is local; a clue is not confirmed root cause and an unchecked scope is not a pass. Verify in a professional tool. See [V14-rule-guide.md](V14-rule-guide.md).
+
+## 回归测试 / Validation
+
+Node.js 24（CI 验证版本），在工程目录运行（全部虚构数据）：
+
+```sh
+node tests/regression.cjs
+node tests/p0-regression.cjs
+node tests/integration.cjs
+node tests/incident-regression.cjs
+node tests/incident-integration.cjs
+node tests/release-safety.cjs
+node tests/v14-regression.cjs
+```
+
+开发者浏览器测试需要 Playwright、Chromium 和 openpyxl。通过现有本地 HTTP 测试服务设定 `BEN_TEST_URL`，执行 `python tests/browser-v14-dev.py`。独立测试与浏览器完整套件见 CI workflow。生成的 XLSX 测试报告均为虚构样本，不是产品认证或实际项目验证。

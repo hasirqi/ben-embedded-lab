@@ -5,6 +5,8 @@ on:
     paths:
       - 'portfolio.js'
       - 'incident.js'
+      - 'signal-diagnostics.js'
+      - 'portable.js'
       - 'report.js'
       - 'index.html'
       - 'offline.html'
@@ -36,7 +38,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --check incident.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($test in @('regression','p0-regression','integration','incident-regression','incident-integration','release-safety')) {
+          node --check signal-diagnostics.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in @('regression','p0-regression','integration','incident-regression','incident-integration','release-safety','v14-regression')) {
             node "tests/$test.cjs"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
@@ -47,6 +51,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/independent-golden.cjs "$env:RUNNER_TEMP/ben-golden"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/v14-review-fixtures.py "$env:RUNNER_TEMP/ben-v14"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/v14-independent-review.cjs . "$env:RUNNER_TEMP/ben-v14" "$env:RUNNER_TEMP/ben-golden"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Browser and size boundary
         shell: pwsh
         run: python tests/run-browser-suite.py "$env:RUNNER_TEMP/ben-golden"
+      - name: Independent V14 browser and offline qualification
+        shell: pwsh
+        run: python tests/browser-v14-review.py "$env:RUNNER_TEMP/ben-v14"

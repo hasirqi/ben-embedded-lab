@@ -1,8 +1,8 @@
 // Local incident intake and triage. No network, persistence or executable archive content.
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.BenIncident=api})(typeof globalThis==='object'?globalThis:this,()=>{
 'use strict'
-const MiB=1024*1024,limits={archive:128*MiB,entry:64*MiB,db:8*MiB,total:192*MiB,count:256,ratio:250}
-const fail=(c)=>{throw Error(c)},kind=n=>/\.ldf$/i.test(n)?'LIN':/\.dbc$/i.test(n)?'CAN':/\.(blf|asc|trc|log|txt)$/i.test(n)?'LOG':'OTHER'
+const MiB=1024*1024,limits={archive:128*MiB,entry:64*MiB,db:8*MiB,rule:512*1024,total:192*MiB,count:256,ratio:250}
+const fail=(c)=>{throw Error(c)},kind=n=>/\.ldf$/i.test(n)?'LIN':/\.dbc$/i.test(n)?'CAN':/\.(blf|asc|trc|log|txt)$/i.test(n)?'LOG':/\.json$/i.test(n)?'RULE_JSON':'OTHER'
 const crcTable=Uint32Array.from({length:256},(_,v)=>{for(let j=0;j<8;j++)v=v&1?(v>>>1)^0xedb88320:v>>>1;return v>>>0})
 const crc32=b=>{let c=0xffffffff;for(let v of b)c=crcTable[(c^v)&255]^(c>>>8);return (c^0xffffffff)>>>0}
 function safeName(n){if(!n||n.length>512||/[\\:\x00-\x1f\x7f]/.test(n)||n.startsWith('/')||n.split('/').some((s,i,a)=>s==='..'||s==='.'||!s&&i<a.length-1))fail('ZIP_UNSAFE_PATH');return n}
@@ -48,6 +48,7 @@ async function zipEntries(file,opt={}){
   entries.push({path,name,type,size,archive:file.name,async read(){
     if(type==='OTHER')fail('FILE_NOT_SUPPORTED')
     if((type==='CAN'||type==='LIN')&&size>L.db)fail('DB_SIZE_LIMIT')
+    if(type==='RULE_JSON'&&size>L.rule)fail('RULE_FILE_LIMIT')
     let packedBytes=bytes.subarray(start,start+packed),data=method===0?packedBytes:await inflate(new Blob([packedBytes]),size)
     if(data.length!==size||crc32(data)!==crc)fail('ZIP_CRC_OR_SIZE')
     return new File([data],path)
@@ -63,7 +64,7 @@ async function catalog(files){
  for(let f of files){
   inputBytes+=f.size;if(inputBytes>limits.archive)fail('PACKAGE_INPUT_LIMIT')
   if(/\.zip$/i.test(f.name)){try{entries.push(...await zipEntries(f))}catch(e){warnings.push({path:f.name,reason:e.message})}}
-  else{let path=f.webkitRelativePath||f.name,type=kind(path);entries.push({path,name:f.name,type,size:f.size,async read(){if(type==='OTHER')fail('FILE_NOT_SUPPORTED');if(f.size>(type==='LOG'?limits.entry:limits.db))fail('FILE_SIZE_LIMIT');return f}})}
+  else{let path=f.webkitRelativePath||f.name,type=kind(path);entries.push({path,name:f.name,type,size:f.size,async read(){if(type==='OTHER')fail('FILE_NOT_SUPPORTED');if(f.size>(type==='LOG'?limits.entry:type==='RULE_JSON'?limits.rule:limits.db))fail('FILE_SIZE_LIMIT');return f}})}
   if(entries.length>limits.count)fail('PACKAGE_FILE_LIMIT')
  }
  if(entries.reduce((n,e)=>n+e.size,0)>limits.total)fail('PACKAGE_EXPANSION_LIMIT')

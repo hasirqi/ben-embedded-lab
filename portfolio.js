@@ -917,15 +917,16 @@ button(bar,'＋',()=>zoom(.5));button(bar,'−',()=>zoom(2))
 button(bar,'全程|全体|Fit',()=>windowAt(min,max))
 button(bar,'清除 A|A 解除|Clear A',()=>{S.ref=null;values()})
 note.className='focus'
-function focus(j,period=false,signal=null){
+function focus(j,period=false,signal=null,priorIndex=null,priorSignal=null){
 let e=events[j];S.cursor=e.t
-if(signal){let def=groups.get(e.bus+' '+e.id+' '+e.dir)?.defs?.find(t=>t.def.name===signal);if(def&&!tracks.some(t=>t.k===def.k&&t.def===def.def)){if(tracks.length>=6)tracks.pop();tracks.unshift(def);list()}}
+function signalTrack(event,name){if(name&&event){let def=groups.get(event.bus+' '+event.id+' '+event.dir)?.defs?.find(t=>t.def.name===name);if(def&&!tracks.some(t=>t.k===def.k&&t.def===def.def)){if(tracks.length>=6)tracks.pop();tracks.unshift(def);list()}}}
+signalTrack(e,signal);if(priorIndex!=null)signalTrack(events[priorIndex],priorSignal)
 let r=trace.cycleByEvent?.get(e)
 if(r&&(period||periodAlert(r.status))){let k=e.bus+' '+e.id+' '+e.dir;for(let i of [-1,-2])if(!tracks.some(t=>t.k===k&&t.i===i)){if(tracks.length>=6)tracks.pop();tracks.unshift({k,i})}list()}
 let g=groups.get(e.bus+' '+e.id+' '+e.dir),pts=g?.points||[],k=nearest(pts,e.t)
 let unit=pts.length>1?(pts.at(-1).t-pts[0].t)/(pts.length-1):(max-min)/30
 let half=Math.max(0.001,unit*4)
-windowAt(r&&(period||periodAlert(r.status))?Math.min(e.t-half,r.prior.t-half/2):e.t-half,e.t+half)
+windowAt(Math.min(r&&(period||periodAlert(r.status))?Math.min(e.t-half,r.prior.t-half/2):e.t-half,priorIndex!=null&&events[priorIndex]?events[priorIndex].t-half/2:Infinity),e.t+half)
 note.textContent='#'+j+'   '+fmt(e.t)+' ms · '+e.bus+' '+e.id+'   '+(e.err||(r?periodText(r)+' · Δt '+fmt(r.actual)+' / '+fmt(r.expected)+' ms · '+tr(periodReasons[r.note]):'Δt'))
 if(rowsReady())inspect(j)}
 function rowsReady(){return !+mode.value||issues.length>0}
@@ -964,7 +965,7 @@ addTrack({k:picker.value,spec:{bits:m?bits:bits.reverse(),signed:encoding.select
 list()
 let observer=new ResizeObserver(()=>{if(!root.isConnected)observer.disconnect();else if(chart.clientWidth!==W)draw()});observer.observe(chart)
 trace.dispose=()=>observer.disconnect()
-return (j,period=false,signal=null)=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j,period,signal);root.scrollIntoView({block:'center'})}}
+return (j,period=false,signal=null,priorIndex=null,priorSignal=null)=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j,period,signal,priorIndex,priorSignal);root.scrollIntoView({block:'center'})}}
 
 
 
@@ -1155,7 +1156,7 @@ let trace=null
 let incidentState=null
 const incidentPanel=E('section'),incidentInput=E('input'),incidentPick=E('select'),incidentOpen=E('button'),incidentStatus=E('p'),incidentManifest=E('div'),incidentMap=E('div'),incidentNote=E('textarea')
 incidentPanel.style.cssText='border:1px solid #51e6df;border-radius:10px;padding:16px;margin:10px 0;background:#071621'
-incidentInput.type='file';incidentInput.multiple=true;incidentInput.accept='.zip,.blf,.asc,.trc,.log,.txt,.ldf,.dbc'
+incidentInput.type='file';incidentInput.multiple=true;incidentInput.accept='.zip,.blf,.asc,.trc,.log,.txt,.ldf,.dbc,.json'
 incidentInput.setAttribute('aria-label',tr('故障包或多文件|故障パックまたは複数ファイル|Incident package or files'))
 incidentPick.setAttribute('aria-label',tr('选择日志|ログ選択|Select log'))
 incidentOpen.textContent=tr('分析所选日志|選択ログを分析|Analyze selected log');incidentOpen.disabled=true
@@ -1169,7 +1170,7 @@ function resetIncident(){
 function renderIncidentManifest(state){
  incidentManifest.replaceChildren()
  let list=E('details');list.append(E('summary',tr('包内文件清单|パック内ファイル一覧|Package inventory')+' · '+state.entries.length))
- for(let e of state.entries)list.append(E('div',e.path+' · '+e.type+' · '+e.size.toLocaleString()+' B · '+(e.status||tr(e.type==='OTHER'?'未分析|未解析|Not analyzed':'待处理|未処理|Pending'))))
+ for(let e of state.entries)list.append(E('div',e.path+' · '+e.type+' · '+e.size.toLocaleString()+' B · '+(e.status||tr(e.type==='OTHER'?'未分析|未解析|Not analyzed':e.type==='RULE_JSON'?'规则候选（未应用）|ルール候補（未適用）|Rule candidate (not applied)':'待处理|未処理|Pending'))))
  for(let w of state.warnings)incidentManifest.append(E('p','⚠ '+w.path+' · '+w.reason))
  for(let e of state.entries.filter(e=>/REJECTED|FAILED|LIMIT/.test(e.status||'')).slice(0,10))incidentManifest.append(E('p','⚠ '+e.path+' · '+e.status))
  incidentManifest.append(list)
@@ -1284,6 +1285,190 @@ function renderIncidentSummary(result,focus){
  log.out.append(p)
 }
 
+const signalStatus={
+ CLUE:'有异常线索（需复核）|異常所見あり（要確認）|Clue found (verify)',
+ INCONCLUSIVE:'证据不足 / 部分未评价|根拠不足・一部未評価|Inconclusive / partly unchecked',
+ CHECKED_NO_CLUE:'已评价范围无异常线索（非正常判定）|評価範囲に異常所見なし（正常判定ではない）|No clue in checked scope (not a pass)',
+ NOT_EVALUATED:'未评价|未評価|Not evaluated'
+}
+const signalCode={
+ EXPLICIT_FAULT_STATE:'明确定义的故障状态|定義された故障状態|Explicit fault state',
+ DEFINED_PHYSICAL_RANGE:'超出定义物理范围|定義物理範囲外|Outside defined physical range',
+ ENUM_UNMAPPED:'枚举表无对应编码（不等于非法）|列挙定義なし（不正確定ではない）|Unmapped enum (not necessarily invalid)',
+ DB_DEFINITIONS_SKIPPED:'数据库包含未支持定义|DBに未対応定義あり|Database contains skipped/unsupported definitions',
+ LDF_ENCODING_AMBIGUOUS:'LDF 物理编码区间重叠|LDF 物理符号区間重複|Overlapping LDF physical encodings',
+ LDF_ENCODING_UNMAPPED:'未覆盖的 LDF 编码（需核对）|LDF 未定義符号（要確認）|LDF encoding not covered (verify)',
+ STATE_CHANGE:'观察到状态变化（非异常判定）|状態変化を観測（異常判定ではない）|Observed state change (context only)',
+ RULE_RANGE:'超出规则阈值|ルール範囲外|Outside configured range',
+ RULE_VALUE:'不在规则允许值内|ルール許容値外|Outside configured values',
+ RULE_TRANSITION:'观察到非允许状态迁移|許可外の状態遷移を観測|Observed unallowed state transition',
+ RULE_RATE:'变化率超出规则阈值|変化率がルール上限超過|Rate exceeds configured threshold',
+ RULE_STUCK:'观察值在指定窗口内未有效变化|指定窓内で有効な変化なし|Observed value unchanged within configured window',
+ RULE_COUNTER:'观察到计数序列不符|カウンタ系列不一致を観測|Observed counter sequence mismatch',
+ RULE_STALE:'有通道活动但目标信号未按规则出现|CH通信あり、対象信号の観測間隔超過|Channel active; target signal unobserved beyond specified gap',
+ RULE_RESPONSE_DEADLINE:'应答未在指定截止时间内观测到|指定期限内の応答を観測せず|Expected response not observed by configured deadline',
+ UNBOUND_DB:'未确认数据库|DB未確認|Unconfirmed database',
+ UNDEFINED_ID:'未定义报文 ID|未定義ID|Undefined message ID',
+ AMBIGUOUS_ID:'报文 ID 定义不唯一|ID定義が一意でない|Ambiguous message ID',
+ UNDEFINED_SIGNAL:'未定义信号|未定義信号|Undefined signal',
+ AMBIGUOUS_SIGNAL:'信号定义不唯一|信号定義が一意でない|Ambiguous signal definition',
+ LDF_PHYSICAL_UNDEFINED:'LDF 未定义物理编码（请用原始值）|LDF物理符号未定義（生値を使用）|LDF physical encoding undefined (use raw domain)',
+ UNIT_MISMATCH:'物理单位不匹配|物理単位不一致|Physical unit mismatch',
+ MUX_STALE_UNSUPPORTED:'复用信号不能直接判断未出现|多重化信号の未出現は判定不可|Stale rule unsupported for multiplexed signal',
+ COUNTER_MODULUS_WIDTH:'计数模数超出位宽容量|カウンタの法がビット幅超過|Counter modulus exceeds signal bit capacity',
+ SIGNED_COUNTER_UNSUPPORTED:'有符号计数器不支持|符号付きカウンタ非対応|Signed counter unsupported',
+ TIME_ORDER_UNCERTAIN:'相同/过近时间戳，顺序不确定|同一・近接時刻、順序不明|Timestamp order uncertain',
+ SAMPLE_GAP:'超过规则采样间隔|規定サンプル間隔超過|Sample gap exceeds rule bound',
+ RATE_TIME_RESOLUTION:'时刻分辨率无法确认变化率边界|時刻分解能で変化率境界不明|Rate boundary uncertain at timestamp resolution',
+ COUNTER_OUTSIDE_MODULUS:'计数值超出指定模数|指定法の範囲外|Counter outside configured modulus',
+ COUNTER_TIMING_UNVERIFIED:'周期不确定，计数间隔未验证|周期不明、カウンタ間隔未確認|Counter continuity unverified',
+ RESPONSE_TIME_ORDER:'指令和应答的时间顺序不确定|指令と応答の時刻順序不明|Command/response order uncertain',
+ RESPONSE_SAMPLE_GAP:'应答采样间隔不满足规则|応答サンプル間隔超過|Response sample gap exceeds rule bound',
+ RESPONSE_DEADLINE_RESOLUTION:'截止时间受时刻分辨率影响|期限境界は時刻分解能の影響あり|Deadline uncertain at timestamp resolution',
+ COMMAND_SUPERSEDED:'等待应答时指令改变|応答待ち中に指令変更|Command superseded while awaiting response',
+ COMMAND_SAMPLE_GAP:'指令采样间隔不满足规则|指令サンプル間隔超過|Command sample gap exceeds rule bound',
+ COMMAND_INITIAL_ACTIVE:'首个观察值已处于触发状态，无基线|初回からトリガー状態、基準値なし|First observation already active; no command baseline',
+ COMMAND_EDGE_UNVERIFIED:'无法验证指令变化边沿|指令変化エッジ未確認|Command edge unverified',
+ RESPONSE_BASELINE_UNVERIFIED:'应答基线不满足规则|応答基準値未確認|Response baseline unverified',
+ CAPTURE_INCOMPLETE:'采集不完整，无法评价时序|取得不完全、時系列評価不可|Incomplete capture; temporal check withheld',
+ DATA_BARRIER:'数据质量中断连续性|データ品質により連続性中断|Data issue breaks continuity',
+ INVALID_SAMPLE:'无效采样|無効サンプル|Invalid sample',
+ SCHEDULE_UNVERIFIED:'LIN 调度未验证|LINスケジュール未確認|LIN schedule unverified',
+ RULE_SCHEDULE_CONFLICT:'规则采样上限小于已知合法调度/周期，不能评价|ルール間隔が正規スケジュール・周期未満、評価不可|Rule gap bound conflicts with known legal schedule/cycle; check withheld',
+ RULE_TARGET_NOT_SCHEDULED:'目标信号在当前调度表未调度，无法评价|対象信号は現スケジュールに未配置、評価不可|Target is not scheduled in current table; check withheld',
+ SCHEDULE_BOUNDARY:'LIN 调度边界|LIN 切替境界|LIN schedule boundary',
+ MUX_NOT_OBSERVED:'该复用分支未出现|多重化分岐未観測|Multiplexed branch not observed',
+ VALUE_UNAVAILABLE:'信号数值无法解码|信号値デコード不可|Signal value unavailable',
+ VALUE_BARRIER:'信号数据连续性中断|信号データ連続性中断|Signal continuity broken',
+ SEGMENT_BOUNDARY:'日志时基分段|時刻基準の区間境界|Capture timebase segment boundary',
+ STALE_TIME_UNCERTAIN:'信号时序不确定|信号時系列不明|Signal time order uncertain',
+ RESPONSE_CAPTURE_END:'日志结束时仍在等待应答|ログ終了時に応答待ち|Capture ended while awaiting response',
+ RESPONSE_UNOBSERVED:'截止后无合格应答记录|期限後に有効な応答記録なし|No qualified response record after deadline',
+ LATE_OBSERVED_RESPONSE:'首次观察到期望应答已超过截止时间|期待応答の初回観測は期限後|First observed expected response after deadline',
+ EXPECTED_VALUE_NOT_OBSERVED_BY_DEADLINE:'截至截止时间未观察到期望值|期限まで期待値未観測|Expected value not observed by deadline',
+ SIGNAL_NOT_OBSERVED_WITH_CHANNEL_ACTIVITY:'存在通道活动，未观察到目标信号|CH通信あり、対象信号未観測|Channel active, target signal unobserved',
+ STALE_CAPTURE_END:'日志结束后无法确认后续信号|ログ終了後は信号未確認|Signal availability after capture end unknown',
+ SIGNAL_NOT_OBSERVED:'未观测到指定信号|指定信号未観測|Target signal not observed',
+ RESPONSE_NOT_OBSERVED:'未观测到应答信号|応答信号未観測|Response signal not observed',
+ NO_COMMAND_EDGE:'没有合格的指令触发边沿|有効な指令トリガーなし|No qualified command edge',
+ INSUFFICIENT_SAMPLES:'有效采样不足|有効サンプル不足|Insufficient qualified samples',
+ AUTO_BUDGET:'自动信号扫描上限|自動信号スキャン上限|Automatic signal scan budget',
+ RULE_BUDGET:'规则计算上限|ルール計算上限|Rule processing budget',
+ SIGNAL_DETAIL_CAP:'信号明细上限|信号明細件数上限|Signal detail cap',
+ EVIDENCE_DETAIL_CAP:'证据明细已截断|エビデンス明細を制限|Evidence details truncated',
+ CAPTURE_BUDGET:'采集分析预算达到上限|取得解析上限到達|Capture analysis budget reached',
+ INVALID_RULES:'规则文件无效，全部未应用|ルール不正、全件未適用|Invalid rule file; no user rules applied',
+ RULE_CONTEXT_CHANGED:'数据库或调度配置变更，项目规则须重新核对|DB・スケジュール設定変更、ルール再確認必須|Database or schedule context changed; review and reapply project rules',
+ NO_RULES:'无项目规则；不能自动判断控制语义|プロジェクトルールなし、制御意味を自動判定しない|No project rules; control semantics unchecked',
+ TIMEBASE_BOUNDARY:'时基切换或回退|時刻基準切替・戻り|Timebase boundary or reset',
+ UNBOUND_CHANNEL:'存在未绑定数据库通道|DB未割当CHあり|Unbound channel present',
+ UNDEFINED_FRAME:'存在数据库未定义报文|DB未定義フレームあり|Undefined frame present',
+ AMBIGUOUS_DEFINITION:'信号定义不唯一|信号定義が一意でない|Ambiguous definition'
+}
+const signalNext={
+ ECU:'核对信号编码、数据库版本、发送 ECU 状态以及故障前后变化；异常状态可能是结果。|信号符号・DB版・送信ECU状態と故障前後の変化を確認。異常状態は結果の場合もあります。|Verify signal encoding, DB revision, sender ECU state and surrounding changes; an abnormal state may be a consequence.',
+ CONTROL:'核对项目规定的启动条件、模式、指令/应答定义与期限；可能是模式抑制、执行器异常、通信或采集遗漏，不能直接断定原因。|プロジェクトの起動条件・モード・指令/応答定義・期限を確認。モードによる抑制、アクチュエータ、通信、取得漏れ等が候補です。|Verify project preconditions, modes, command/response definitions and deadlines; mode inhibition, actuator behavior, communication or capture loss are possible explanations.',
+ AVAILABILITY:'检查调度切换、发送任务、抓包过滤/遗漏及总线错误；未观测信号或计数跳跃不等于确认丢帧。|スケジュール切替・送信処理・取得フィルタ/漏れ・バスエラーを確認。信号未観測やカウンタ飛びはフレーム欠落確定ではありません。|Check schedule switches, sender tasks, capture filters/loss and bus errors; an unobserved signal or counter jump is not confirmed frame loss.',
+ RULE:'核对规则的单位、阈值、模式适用范围和版本；稳定信号或状态迁移本身可能合法。|ルールの単位、閾値、モード適用範囲と版を確認。安定値や状態遷移そのものは正常動作の場合もあります。|Verify rule units, thresholds, operating-mode applicability and revision; a stable signal or transition can be legitimate.',
+ VERIFY:'先确认采集完整性、数据质量、时基和数据库/规则覆盖，再在专业工具复现；无异常线索不代表正常。|取得完全性・品質・時刻・DB/ルール対象を先に確認し、専用ツールで再現。所見なしは正常の証明ではありません。|First verify capture integrity, quality, timebase, DB and rule coverage, then reproduce in the professional tool. No clue is not a pass.'
+}
+function signalRuleContext(t){
+ // Rules never silently survive a different DB revision, confirmation status,
+ // or schedule/timing configuration. Draft remains for explicit re-application.
+ t.ruleBuses??=[...new Set(t.events.map(e=>e.bus))].sort()
+ return JSON.stringify([t.ruleBuses.map(ch=>{let db=lookupDB(ch);return [ch,db?.file||'',db?.sha256||'',!!db]}),String(mappingConfirmed.value),String(periodOn.value),String(periodAbs.value),String(periodPct.value),String(periodPlan.value)])
+}
+function renderSignalDiagnostics(result,focus){
+ const t=trace,engine=window.BenSignalDiagnostics,langCode=k=>signalCode[k]||caseLimits[k]?tr(signalCode[k]||caseLimits[k]):k,statusCode=k=>tr(signalStatus[k]||k),reason=o=>Object.entries(o).map(([k,n])=>langCode(k)+' × '+n).join(' · '),clean=x=>x??''
+ let p=E('section');p.className='v14SignalDiagnostics';p.style.cssText='border:1px solid #51e6df;border-radius:10px;background:#071621;padding:15px;margin:12px 0;overflow-wrap:anywhere'
+ p.append(E('h3',tr('V14.0 · 信号、状态与控制诊断|V14.0 · 信号・状態・制御診断|V14.0 · Signal, state and control diagnostics')),E('strong',tr('信号评价：|信号評価：|Signal outcome: ')+statusCode(result.outcome)),E('p',tr('先检查已确认 DB 的客观编码/状态与实际记录；只使用明确项目规则评价控制行为。不推断 OEM 语义或根因。|確認済DBの符号・状態と実記録を先に照合。制御判定は明示されたプロジェクトルールのみ。OEM仕様・根因は推定しません。|Inspect confirmed DB encoding/state and actual records first. Evaluate control behavior only against explicit project rules. No inferred OEM semantics or root cause.')))
+ p.append(E('p',(t.source||tr('虚构示例|合成例|Fictional demo'))+' · '+t.events.length+' records · SHA-256 '+(t.sha256?.slice(0,16)||'N/A')))
+ for(let ch of t.ruleBuses){let db=lookupDB(ch);if(db)p.append(E('small',ch+' · '+(db.file||'Demo')+' · SHA-256 '+(db.sha256?.slice(0,16)||'N/A')))}
+ let a=result.automatic,c=a.counts
+ p.append(E('p',tr('自动检查覆盖：|自動照合範囲：|Automatic check coverage: ')+a.decodedSamples+' '+tr('有效信号采样|有効信号サンプル|decoded samples')+' · '+a.signals.length+' '+tr('信号/方向组合|信号/方向組合せ|signal/direction groups')+' · '+a.muxInactive+' '+tr('未激活复用采样|非選択多重化サンプル|inactive mux samples')+' · '+a.semanticUnknown+' '+tr('编码待确认采样|符号要確認サンプル|encoding-unknown samples')+' · '+a.invalidSamples+' '+tr('未解码信号采样|未デコード信号サンプル|undecoded signal samples')+' · '+(a.invalidRecords||0)+' '+tr('无效或错误记录|無効・エラー記録|invalid/error records')+' · '+(a.unboundRecords||0)+' '+tr('未绑定记录|未割当記録|unbound records')+' · '+(a.undefinedRecords||0)+' '+tr('未定义报文记录|未定義フレーム記録|undefined-frame records')))
+ let cards=E('div');cards.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px'
+ for(let [k,v] of [['EXPLICIT_FAULT_STATE',c.EXPLICIT_FAULT_STATE||0],['DEFINED_PHYSICAL_RANGE',c.DEFINED_PHYSICAL_RANGE||0],['ENUM_UNMAPPED',(c.ENUM_UNMAPPED||0)+(c.LDF_ENCODING_UNMAPPED||0)],['STATE_CHANGE',c.STATE_CHANGE||0],['TIMING',a.timing.clues],['UNCERTAIN',a.timing.uncertain],['missing',a.timing.unobserved]]){
+  let box=E('div');box.style.cssText='border:1px solid #295063;border-radius:7px;padding:8px';box.append(E('strong',v),E('div',k==='missing'?tr('未观测 ID/槽位|未観測ID/スロット|Unobserved IDs/slots'):tr(signalCode[k]||caseType[k]||k)));cards.append(box)
+ }
+ p.append(cards,E('p',tr('通信周期线索、总线错误和未观测报文仍须结合下方初步定位与通信周期诊断；信号评价不是整个系统判定。|周期所見・バスエラー・未観測フレームは下記の一次切り分け・周期診断と併せて確認。信号評価はシステム全体判定ではありません。|Review communication timing clues, bus errors and unobserved IDs in the triage and cycle diagnostics below as well. Signal outcome is not a system verdict.')))
+ let edit=E('details'),editor=E('textarea'),importer=E('input'),apply=E('button',tr('应用诊断规则|診断ルールを適用|Apply diagnostic rules')),template=E('button',tr('载入虚构规则模板|合成ルール例を読込|Load fictional rule template')),clear=E('button',tr('清除项目规则|プロジェクトルール消去|Clear project rules')),editNote=E('p')
+ edit.open=!!t.caseRuleDraft||result.configErrors.length>0
+ editor.rows=8;editor.spellcheck=false;editor.style.cssText='width:100%;font-family:monospace;box-sizing:border-box';editor.setAttribute('aria-label',tr('诊断规则 JSON|診断ルール JSON|Diagnostic rules JSON'))
+ editor.value=t.caseRuleDraft??t.caseRuleText??JSON.stringify({version:1,rules:[]},null,2);importer.type='file';importer.accept='.json,application/json';importer.setAttribute('aria-label',tr('导入本地诊断规则 JSON|ローカル診断ルールJSON読込|Import local diagnostic rules JSON'))
+ let exportBtn=E('button',tr('导出 V14 诊断报告 Excel|V14 診断報告 Excel|Export V14 diagnostics Excel'))
+ function dirty(){t.caseRuleDraft=editor.value;let change=t.caseRuleNeedsReview||editor.value!==(t.caseRuleText??JSON.stringify({version:1,rules:[]},null,2));exportBtn.disabled=change;editNote.textContent=t.caseRuleNeedsReview?langCode('RULE_CONTEXT_CHANGED'):change?tr('编辑尚未应用；当前结果对应上次应用的规则。应用后才能导出。|編集未適用。表示は前回ルール。適用後に出力可能。|Unapplied edits: results reflect the previous applied rules. Apply before exporting.'):''}
+ editor.oninput=dirty
+ template.onclick=()=>{editor.value=JSON.stringify(engine.example,null,2);dirty()}
+ clear.onclick=()=>{editor.value=JSON.stringify({version:1,rules:[]},null,2);apply.onclick()}
+ importer.onchange=async()=>{let f=importer.files?.[0];if(!f)return;try{if(f.size>engine.limits.jsonChars*4)throw Error('RULE_FILE_LIMIT');let contents=await f.text();if(trace!==t)return;if(contents.length>engine.limits.jsonChars)throw Error('RULE_FILE_LIMIT');editor.value=contents;dirty()}catch(err){if(trace===t){editNote.textContent=tr('规则导入失败；现有规则未改动。|ルール読込失敗。既存ルールは未変更。|Rule import failed; existing rules unchanged.')+' · '+err.message}}finally{importer.value=''}}
+ apply.onclick=()=>{if(trace!==t)return;t.caseRuleText=editor.value;t.caseRuleDraft=editor.value;t.caseRuleSet=engine.parseRules(editor.value);t.caseRuleContext=signalRuleContext(t);t.caseRuleNeedsReview=false;refresh()}
+ edit.append(E('summary',tr('项目规则 · 本地 JSON（可选）|プロジェクトルール・ローカルJSON（任意）|Project rules · local JSON (optional)')),E('p',tr('仅本次日志有效，不上传、不持久保存。每条规则必须明确通道、十六进制报文 ID（扩展帧后缀 x）、方向 Rx/Tx/空字符串、信号名；物理域须写单位。最多 64 条。模板为虚构示例，应用前须按项目核对。规则作用于整段日志，随工况变化的要求须分段分析或另用适用规则，工具不会推断工况。|今回ログのみ有効、送信・永続保存なし。各ルールにCH、16進ID（拡張x）、方向Rx/Tx/空文字、信号名を明記。物理値は単位必須。最大64件。合成例は適用前に確認。ルールはログ全体に適用。動作モード別の仕様は区間を分けるか適切なルールで照合し、モードを推定しません。|Current capture only; never uploaded or persisted. Exact channel, hex ID (extended suffix x), direction Rx/Tx/empty string and signal name required. Physical domain requires unit. Max 64 rules. Template is fictional; verify project applicability before use. Rules apply throughout the capture; split captures or use appropriate rules for mode-dependent requirements. The tool does not infer operating mode.')),E('small','range · allowedValues · transition · rate · stuck · counter · stale · response'),importer,editor,template,apply,clear,editNote)
+ if(t.caseState){
+  let entries=t.caseState.entries.filter(e=>e.type==='RULE_JSON'&&e.size<=engine.limits.jsonChars*4&&typeof e.read==='function')
+  if(entries.length){
+   let pick=E('select'),load=E('button',tr('载入包内 JSON 供核对（不自动应用）|パック内JSONを確認用に読込（自動適用なし）|Load package JSON for review (not applied)'))
+   pick.setAttribute('aria-label',tr('包内规则 JSON 候选|パック内ルールJSON候補|Package rule JSON candidate'))
+   entries.forEach((e,i)=>pick.add(new Option(e.path,i)))
+   load.onclick=async()=>{let e=entries[+pick.value];if(!e)return;try{let contents=await (await e.read()).text();if(trace!==t)return;if(contents.length>engine.limits.jsonChars)throw Error('RULE_FILE_LIMIT');editor.value=contents;dirty()}catch(err){if(trace===t)editNote.textContent=tr('载入失败，现有规则未改动|読込失敗、ルール未変更|Load failed; existing rules unchanged')+' · '+err.message}}
+   edit.append(pick,load,E('small',tr('包内 JSON 可能不是规则或不适用，须核对项目后点击应用。|パック内JSONはルールとは限らず、適用前にプロジェクト確認必須。|Package JSON may not be a rule file or applicable; review before applying.')))
+  }
+ }
+ p.append(edit)
+ if(t.caseRuleDraft!=null)dirty()
+ if(t.caseRuleNeedsReview)p.append(E('p','⚠ '+langCode('RULE_CONTEXT_CHANGED')))
+ if(result.configErrors.length)p.append(E('p','⚠ '+langCode('INVALID_RULES')+' · '+result.configErrors.map(x=>x.id+': '+x.code).join(' · ')))
+ let jump=(i,name='',priorIndex=null,priorSignal='')=>{let e=t.events[i];if(!e||i==null)return E('span','—');let btn=E('button','#'+i+' · S'+(e.segment??0)+' · '+periodRound(e.t)+' ms · '+e.bus+' '+e.id+' '+e.dir);btn.onclick=()=>focus({index:i,signal:name,priorIndex,priorSignal});return btn}
+ p.append(E('h4',tr('规则评价范围|ルール評価範囲|Rule coverage')))
+ if(!result.rules.length)p.append(E('p',langCode('NO_RULES')))
+ for(let r of result.rules){
+  let q=E('div');q.style.cssText='border-top:1px solid #295063;padding:8px 0'
+  let s=r.config.signal,b=r.config.response?.signal
+  q.append(E('strong',r.id+' · '+r.type+' · '+statusCode(r.status)),E('div',s.bus+' '+s.id+' '+(s.dir||'∅')+' '+s.name+(b?' → '+b.bus+' '+b.id+' '+(b.dir||'∅')+' '+b.name:'')),E('div',tr('已评价 / 异常 / 不确定|評価済 / 所見 / 不確定|Evaluated / clues / unknown')+': '+r.evaluated+' / '+r.violations+' / '+r.unknown+' · '+tr('匹配 / 解码|一致 / デコード|Matched / decoded')+': '+r.coverage.matched+' / '+r.coverage.decoded+(b?' · '+tr('应答 / 触发 / 完成|応答 / 起動 / 完了|Response decoded / triggers / completed')+': '+r.coverage.responseDecoded+' / '+r.coverage.triggers+' / '+r.coverage.completed:'')+' · '+tr('合格窗口 / 未监视尾部|有効窓 / 未監視末尾|Qualified windows / unmonitored tail')+': '+r.coverage.qualifiedWindows+' / '+r.coverage.unmonitoredTail))
+  if(Object.keys(r.reasons).length)q.append(E('small',reason(r.reasons)+(r.designGapMs?' · '+tr('设计间隔|設計間隔|Design interval')+' '+r.designGapMs+' ms':'')));p.append(q)
+ }
+ let sig=E('details');sig.append(E('summary',tr('信号观测覆盖与范围（非正常判定）|信号観測範囲（正常判定ではない）|Observed signal coverage and ranges (not pass)')+' · '+a.signals.length))
+ for(let x of a.signals.slice(0,80)){
+  let q=E('div');q.style.cssText='border-top:1px solid #295063;padding:5px 0'
+  q.append(E('strong',x.bus+' '+x.id+' '+(x.dir||'∅')+' '+x.signal),E('div',tr('采样 / 变化 / 状态变化 / 复用未激活 / 编码待确认|サンプル / 変化 / 状態変化 / 多重化非選択 / 符号要確認|Samples / changes / state changes / mux inactive / encoding unknown')+': '+[x.samples,x.changes,x.stateChanges,x.muxInactive,x.semanticUnknown].join(' / ')+' · raw '+(x.rawMin??'—')+' … '+(x.rawMax??'—')+' · '+(x.min??'—')+' … '+(x.max??'—')+' '+x.unit))
+  if(x.firstIndex!=null)q.append(jump(x.firstIndex,x.signal));if(x.firstChange!=null&&x.firstChange!==x.firstIndex)q.append(jump(x.firstChange,x.signal));sig.append(q)
+ }
+ if(a.signals.length>80)sig.append(E('p','80 / '+a.signals.length+' · Excel'));p.append(sig)
+ let clues=result.evidence.filter(x=>x.kind==='clue'),hyp=new Map()
+ for(let x of clues){
+  let k=['RULE_RESPONSE_DEADLINE'].includes(x.code)?'CONTROL':['RULE_STALE','RULE_COUNTER'].includes(x.code)?'AVAILABILITY':['EXPLICIT_FAULT_STATE','DEFINED_PHYSICAL_RANGE'].includes(x.code)?'ECU':'RULE'
+  if(!hyp.has(k))hyp.set(k,x)
+ }
+ if(result.limits.length||result.rules.some(r=>r.unknown)||result.unknownTotal)hyp.set('VERIFY',null)
+ if(!hyp.size)hyp.set('VERIFY',null)
+ p.append(E('h4',tr('优先复核方向（非根因结论）|優先確認方向（根因断定ではない）|Prioritized verification (not root cause)')))
+ let checks=[...hyp].sort(([a],[b])=>a==='VERIFY'?-1:b==='VERIFY'?1:0)
+ for(let [k,x] of checks){p.append(E('p',tr(signalNext[k])));if(x)p.append(jump(x.index,x.signal||''))}
+ if(result.limits.length)p.append(E('p',tr('结论限制：|判定制限：|Conclusion limits: ')+result.limits.map(langCode).join(' · ')))
+ let d=E('details');d.open=true;d.append(E('summary',tr('信号诊断证据 · 点击定位波形或原始记录|信号診断エビデンス・波形/原記録へ|Signal evidence · jump to waveform or source record')+' · '+result.total))
+ let ordered=clues.concat(result.evidence.filter(x=>x.kind!=='clue'))
+ for(let x of ordered.slice(0,50)){
+  let row=E('div');row.style.cssText='border-top:1px solid #295063;padding:6px 0'
+  row.append(E('strong',(x.kind==='clue'?'⚠ ':x.kind==='uncertain'?'? ':'· ')+langCode(x.code)+(x.ruleId?' · '+x.ruleId:'')),E('div',(x.signal||x.priorSignal||'')+(x.raw!=null?' · raw '+x.raw:'')+(x.value!=null?' · physical '+x.value:'')+(x.label?' · '+x.label:'')+(x.actual!=null?' · '+tr('实际|実測|Actual')+' '+x.actual:'')+(x.expected!=null?' / '+tr('预期|期待|Expected')+' '+x.expected:'')+(x.detail?' · '+langCode(x.detail):'')),jump(x.index,x.signal,x.priorIndex,x.priorSignal))
+  if(x.priorIndex!=null&&x.priorIndex!==x.index)row.append(E('span',' '+tr('先前证据|先行根拠|Prior evidence')+' '),jump(x.priorIndex,x.priorSignal));d.append(row)
+ }
+ if(result.total>50)d.append(E('p','50 / '+result.total+' · Excel · '+tr('明细省略|明細省略|Omitted details')+' '+result.omitted));p.append(d,exportBtn)
+ exportBtn.onclick=()=>{
+  if(trace!==t||exportBtn.disabled)return
+  let fh=['Rule','Code','Kind','Event index','Prior index','Segment','Time ms','Prior time ms','Channel','ID','Direction','Signal','Prior signal','Raw','Physical','Prior raw','Prior physical','Label','Actual','Expected','Detail','Source','Position','Record','Payload','Raw record preview','Prior channel','Prior ID','Prior direction','Prior source','Prior position','Prior record','Prior payload']
+  let fr=x=>[x.ruleId,x.code,x.kind,x.index,x.priorIndex,x.segment,x.t,x.priorTime,x.bus,x.id,x.dir,x.signal,x.priorSignal,x.raw,x.value,x.priorRaw,x.priorValue,x.label,x.actual,x.expected,x.detail,x.source,x.position,x.record,x.payload,x.rawRecord,x.priorBus,x.priorId,x.priorDir,x.priorSource,x.priorPosition,x.priorRecord,x.priorPayload].map(clean)
+  let sheets=[
+   ['Summary',[['Item','Value'],['Tool','Bus Diagnostics V14.0'],['Capture',t.source||'Fictional demo'],['SHA-256',t.sha256||''],['Symptom (unverified)',t.caseState?incidentNote.value.trim():''],['Outcome',result.outcome],['Limits',result.limits.join(' / ')],['Rule errors',result.configErrors.map(x=>x.id+': '+x.code).join(' / ')],['Records',t.events.length],['Decoded samples',a.decodedSamples],['Signal groups',a.signals.length],['Inactive mux samples',a.muxInactive],['Encoding unknown samples',a.semanticUnknown],['Undecoded signal samples',a.invalidSamples],['Invalid/error records',a.invalidRecords||0],['Unbound records',a.unboundRecords||0],['Undefined-frame records',a.undefinedRecords||0],['Cycle check enabled',String(periodOn.value)==='0'?'Yes':'No'],['Absolute tolerance ms',String(periodAbs.value)],['Relative tolerance %',String(periodPct.value)],['Declared LIN schedules',String(periodPlan.value)],['Timing clues',a.timing.clues],['Timing uncertain',a.timing.uncertain],['Unobserved rows',a.timing.unobserved],['Evidence total',result.total],['Omitted details',result.omitted],['Note','Local triage only; verify in CANoe. No ECU root-cause or system pass verdict.'],['Database binding',t.demo?'Fictional demo':String(mappingConfirmed.value)==='0'?'Operator confirmed (listed DBs only)':'Not confirmed'],...t.ruleBuses.map(ch=>[ch,lookupDB(ch)]).filter(([,db])=>db).map(([ch,db])=>['DB '+ch,(db.file||'Fictional demo')+' · '+(db.sha256||'')])]],
+   ['Rules',[['Rule','Type','Status','Matched','Decoded','Response matched','Response decoded','Mux inactive','Invalid','Triggers','Completed','Qualified windows','Unmonitored tail','Evaluated','Clues','Unknown','Reasons','Design gap ms','Rule JSON'],...result.rules.map(r=>[r.id,r.type,r.status,r.coverage.matched,r.coverage.decoded,r.coverage.responseMatched,r.coverage.responseDecoded,r.coverage.muxInactive,r.coverage.invalid,r.coverage.triggers,r.coverage.completed,r.coverage.qualifiedWindows,r.coverage.unmonitoredTail,r.evaluated,r.violations,r.unknown,JSON.stringify(r.reasons),r.designGapMs??'',JSON.stringify(r.config)])]],
+   ['Signals',[['Channel','ID','Dir','Signal','Unit','Samples','Mux inactive','Invalid','Encoding unknown','Changes','State changes','Raw min','Raw max','Physical min','Physical max','First index','Last index','First change index'],...a.signals.map(x=>[x.bus,x.id,x.dir,x.signal,x.unit,x.samples,x.muxInactive,x.invalid,x.semanticUnknown,x.changes,x.stateChanges,x.rawMin,x.rawMax,x.min,x.max,x.firstIndex,x.lastIndex,x.firstChange].map(clean))]],
+   ['Evidence',[fh,...result.evidence.map(fr)]],
+   ['NextChecks',[['Category','Suggested verification','Reference index','Prior index'],...checks.map(([k,x])=>[k,tr(signalNext[k]),x?.index??'',x?.priorIndex??''])]],
+   ['Unobserved',[['Channel','ID','Segment','From ms','To ms','Table','Expected','Observed','Status'],...(t.integrity.inventory||[]).map(x=>[x.bus,x.id,x.segment,x.from,x.to,x.table,x.expected,x.observed,x.status].map(clean))]]
+  ]
+  try{let button=E('a');button.href=URL.createObjectURL(window.workbook(sheets,{numeric:true}));button.download='Ben-V14-signal-diagnostics.xlsx';button.click();setTimeout(()=>URL.revokeObjectURL(button.href),30000)}catch(err){p.append(E('p',tr('报告导出失败|報告出力失敗|Report export failed')+' · '+err.message))}
+ }
+ log.out.append(p)
+}
+
 function present(){
 if(!trace)bad('请选择文件或载入示例|ファイルまたは例を選択|Select a file or load the demo')
 let {events,skip}=trace,L=number(limit),s=id.value.trim().replace(/^0x/i,'').toUpperCase(),ch=bus.value.trim().toUpperCase(),pg=number(page)
@@ -1326,7 +1511,7 @@ for(let [i,dt,issue] of selected){
 log.msg((trace.format?trace.format+' · ':'')+tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+' / '+trace.integrity.errors.length+' ('+tr('通道范围 / 全日志|CH範囲 / 全ログ|Channel scope / entire capture')+')'+'  ·  '+tr('备用阈值告警|共通上限警告|Fallback gap alerts')+' ('+L+' ms) × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
 if(!events.length)log.msg(tr('未解析到支持的帧。请检查日志格式或导出十六进制 ASC / TRC。|対応フレームなし。形式を確認するか HEX ASC / TRC で出力してください。|No supported frames. Verify the format or export hex ASC / TRC.'),true)
 const integrity=trace.integrity
-log.out.append(E('p',tr('V13.1 · 初步排查（虚构数据验证）；专业工具复核必需|V13.1 · 一次切り分け（合成データ検証済）、専用ツールで要確認|V13.1 · Initial triage (synthetic validation); professional confirmation required')))
+log.out.append(E('p',tr('V14.0 · 初步排查（虚构数据验证）；专业工具复核必需|V14.0 · 一次切り分け（合成データ検証済）、専用ツールで要確認|V14.0 · Initial triage (synthetic validation); professional confirmation required')))
 log.out.append(E('h4',tr('数据质量与诊断证据|データ品質と診断根拠|Data quality and diagnostic evidence')))
 log.out.append(E('p',tr('仅检查已观测记录；没有根因或整车正常判定。未解析/无效记录、时基回退、未确认数据库均限制结论。|観測記録のみ。根本原因や車両正常の判定ではありません。未解析・無効・時刻戻り・未確認DBは判定を制限します。|Observed records only; not a root-cause or whole-vehicle pass verdict. Unparsed/invalid records, time resets and unconfirmed databases limit conclusions.')))
 if(integrity.limited)log.out.append(E('p',tr('分析预算达到上限，结果不完整；请拆分原始日志|解析上限到達、結果不完全。元ログを分割してください|Analysis budget reached; incomplete results. Split the original capture.')))
@@ -1335,7 +1520,7 @@ if(!trace.demo&&String(mappingConfirmed.value)!=='0')log.out.append(E('p',tr('�
 if(integrity.windows.length)log.table(['Bus','Segment','From ms','To ms','调度表|テーブル|Schedule','槽位匹配（非正常判定）|スロット照合（正常判定ではない）|Slot alignment (not pass)','候选数|候補数|Candidates'],integrity.windows.map(x=>[x.bus,x.segment,x.from,x.to,x.table,x.status,x.candidateCount??'—']),false)
 if(integrity.inventory.length){log.out.append(E('h4',tr('未观测报文/槽位（不是确认丢帧）|未観測フレーム/スロット（欠落確定ではない）|Unobserved IDs/slots (not confirmed loss)')));log.table(['Bus','ID','From ms','To ms','期望槽位|予定スロット|Expected slots','实际观测|観測数|Observed','状态|状態|Status'],integrity.inventory.map(x=>[x.bus,x.id,x.from,x.to,x.expected??'—',x.observed,x.status]),false)}
 let graph
-if(trace.caseState){
+if(trace.caseState||window.BenSignalDiagnostics){
  let full=periodRows
  if(auto&&(ch||s)){
   let allGroups=new Map()
@@ -1345,14 +1530,30 @@ if(trace.caseState){
  let sourceIndices=new Map(events.map((e,i)=>[e,i]))
  for(let r of full){let cur=sourceIndices.get(r.e),prior=sourceIndices.get(r.prior),list=errorTimes.get(r.e.bus)||[],start=upper(list,prior);r.index=cur;r.priorIndex=prior
   let candidate=list[start];if(candidate!=null&&candidate<=cur&&(events[candidate].segment??0)===(r.e.segment??0)){r.relatedErrorIndex=candidate;r.firstBusError=events[candidate]}}
+ if(trace.caseState){
  trace.caseResult=window.BenIncident.summarize({events,integrity,periodRows:full,dbFor:lookupDB,decode:(d,e)=>{let raw=codeOf(d,e);return {raw,label:d.states.get(raw),physical:physical(d,raw)}},skip,segments:trace.segments||1,auto})
  if(trace.caseState.warnings.length||trace.caseState.entries.some(e=>/REJECTED|FAILED|LIMIT/.test(e.status||'')))trace.caseResult.limits.push('PACKAGE_FILES_NOT_READ')
  if(trace.caseState.logs.length>1)trace.caseResult.limits.push('OTHER_LOGS_NOT_CORRELATED')
  if(trace.caseResult.limits.length&&trace.caseResult.observation==='NO_CHECKED_ALERTS')trace.caseResult.observation='INSUFFICIENT_EVIDENCE'
- renderIncidentSummary(trace.caseResult,x=>{
+ }
+ const focusCase=x=>{
   if(ch||s){trace.casePendingFocus=x;id.value=bus.value='';mode.value=0;page.value=1;refresh()}
-  else if(graph){graph(x.index,x.type==='TIMING',x.signal);show(x.index)}else show(x.index)
- })
+  else if(graph){graph(x.index,x.type==='TIMING',x.signal,x.priorIndex,x.priorSignal);show(x.index)}else show(x.index)
+ }
+ if(window.BenSignalDiagnostics){
+  let ruleContext=signalRuleContext(trace)
+  if(trace.caseRuleSet?.rules.length&&trace.caseRuleContext!==ruleContext){trace.caseRuleSet={rules:[],errors:[]};trace.caseRuleNeedsReview=true}
+  let ruleSet=trace.caseRuleSet||{rules:[],errors:[]}
+  // Analyze the entire selected capture, never the filtered display. Database
+  // lookup retains the package's explicit per-log revision confirmation.
+  trace.signalResult=window.BenSignalDiagnostics.evaluate({events,integrity,periodRows:full,dbFor:lookupDB,decode:(d,e)=>{let raw=codeOf(d,e);return {raw,label:d.states.get(raw),physical:physical(d,raw)}},skip,rules:ruleSet.rules})
+  if(ruleSet.errors.length){trace.signalResult.configErrors=ruleSet.errors;trace.signalResult.limits.push('INVALID_RULES');if(trace.signalResult.outcome!=='CLUE')trace.signalResult.outcome='INCONCLUSIVE'}
+  if(trace.caseRuleNeedsReview){trace.signalResult.limits.push('RULE_CONTEXT_CHANGED');if(trace.signalResult.outcome!=='CLUE')trace.signalResult.outcome='INCONCLUSIVE'}
+  if(trace.caseResult?.limits.includes('PACKAGE_FILES_NOT_READ')){trace.signalResult.limits.push('PACKAGE_FILES_NOT_READ');if(trace.signalResult.outcome!=='CLUE')trace.signalResult.outcome='INCONCLUSIVE'}
+  if(trace.caseResult?.limits.includes('OTHER_LOGS_NOT_CORRELATED'))trace.signalResult.limits.push('OTHER_LOGS_NOT_CORRELATED')
+  renderSignalDiagnostics(trace.signalResult,focusCase)
+ }else log.out.append(E('p',tr('V14 信号诊断未加载；刷新或重新获取完整离线包，不能作信号判断。|V14信号診断未読込。再読込または完全なオフラインパックを取得してください。|V14 signal engine failed to load; refresh or obtain the complete offline package. No V14 signal verdict.')))
+ if(trace.caseState)renderIncidentSummary(trace.caseResult,focusCase)
 }
 if(auto)renderPeriods(groups,periodRows,(j,p)=>graph?.(j,p),settings,events)
 graph=(trace.segments||1)>1?(j=>show(j)):mountScope(events,issues,groups,ch+'/'+s+'/'+L+'/'+periodOn.value+'/'+periodAbs.value+'/'+periodPct.value+'/'+periodPlan.value,j=>show(j))
@@ -1371,7 +1572,7 @@ for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],
 if(issues.length){
 show(issues[0][0]);let table=issueTable
 issues.slice(0,150).forEach(([j],i)=>{let btn=E('button','#'+j);btn.onclick=()=>graph(j);table.rows[i+1].cells[0].replaceChildren(btn)})}
-if(trace.casePendingFocus){let x=trace.casePendingFocus;delete trace.casePendingFocus;if(graph){graph(x.index,x.type==='TIMING',x.signal);show(x.index)}else show(x.index)}
+if(trace.casePendingFocus){let x=trace.casePendingFocus;delete trace.casePendingFocus;if(graph){graph(x.index,x.type==='TIMING',x.signal,x.priorIndex,x.priorSignal);show(x.index)}else show(x.index)}
 if(!rows.length)return
 let total=Math.ceil(rows.length/100)
 pg=Math.min(total,pg);page.value=pg
