@@ -1,0 +1,52 @@
+name: Bus Diagnostics validation
+on:
+  push:
+    branches: [main, 'review/bus-diagnostics-incident-rc1']
+    paths:
+      - 'portfolio.js'
+      - 'incident.js'
+      - 'report.js'
+      - 'index.html'
+      - 'offline.html'
+      - 'tests/**'
+      - '.github/workflows/bus-diagnostics-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-reference-and-browser:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install independent reference and browser test libraries
+        run: python -m pip install python-can==4.6.1 cantools==40.7.1 ldfparser==0.26.0 vblf==0.3.1 playwright==1.62.0 openpyxl==3.1.5
+      - name: Install Chromium
+        run: python -m playwright install chromium
+      - name: Run regressions
+        shell: pwsh
+        run: |
+          node --check portfolio.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check incident.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in @('regression','p0-regression','integration','incident-regression','incident-integration','release-safety')) {
+            node "tests/$test.cjs"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Generate reference data and compare
+        shell: pwsh
+        run: |
+          python tests/independent-golden.py "$env:RUNNER_TEMP/ben-golden"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/independent-golden.cjs "$env:RUNNER_TEMP/ben-golden"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Browser and size boundary
+        shell: pwsh
+        run: python tests/run-browser-suite.py "$env:RUNNER_TEMP/ben-golden"

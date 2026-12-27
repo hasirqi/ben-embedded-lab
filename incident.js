@@ -73,7 +73,7 @@ async function catalog(files){
 // Distinct observed ID coverage; not identity proof. No automatic binding.
 function observedIds(events){
  const channels=new Map()
- for(let e of events)if(!e.err&&!e.quality&&e.type!=='RTR'){let ids=channels.get(e.bus)||new Map(),lengths=ids.get(e.id)||new Set();lengths.add(e.data.length);ids.set(e.id,lengths);channels.set(e.bus,ids)}
+ for(let e of events)if(!e.err&&!e.quality&&!['RTR','REQUEST'].includes(e.type)){let ids=channels.get(e.bus)||new Map(),lengths=ids.get(e.id)||new Set();lengths.add(e.data.length);ids.set(e.id,lengths);channels.set(e.bus,ids)}
  return channels
 }
 function matchDatabase(events,channel,db){
@@ -86,7 +86,7 @@ const ACTIVE=/^(?:fault|error|failure|malfunction|active fault|fault active|erro
 const INACTIVE=/^(?:ok|normal|no fault|no error|inactive|fault inactive|error inactive|正常|故障なし|異常なし|无故障|无错误)$/i
 function summarize({events,integrity,periodRows,dbFor,decode,skip,segments=1,auto=true,maxSignalChecks=2_000_000,maxDetail=5000}){
  let evidence=[],counts={},firstBySegment=new Map(),earliestByType=new Map(),missing=[...(integrity.inventory||[])],states=new Map(),quality=integrity.quality,signalChecks=0,signalsLimited=false,scanned=0,signalDefinitions=0,unmapped=new Set(),unmatched=new Set(),total=0
- const push=(type,e,i,detail,extra={})=>{counts[type]=(counts[type]||0)+1;total++;let x={type,index:i,segment:e.segment??0,t:e.t,bus:e.bus,id:e.id,record:e.record??'',source:e.source||'',position:e.position||'',payload:Array.from(e.data||[],v=>Number(v).toString(16).padStart(2,'0').toUpperCase()).join(' '),detail,...extra}
+ const push=(type,e,i,detail,extra={})=>{counts[type]=(counts[type]||0)+1;total++;let x={type,index:i,segment:e.segment??0,t:e.t,bus:e.bus,id:e.id,record:e.record??'',source:e.source||'',position:e.position||'',payload:Array.from(e.data||[],v=>Number(v).toString(16).padStart(2,'0').toUpperCase()).join(' '),rawRecord:e.err?String(e.raw||'').slice(0,1024):'',detail,...extra}
  // First observed event per segment is in source record order. No cross-segment ordering.
  if(!firstBySegment.has(x.segment)||i<firstBySegment.get(x.segment).index)firstBySegment.set(x.segment,x)
  if(!earliestByType.has(type)||i<earliestByType.get(type).index)earliestByType.set(type,x)
@@ -99,7 +99,7 @@ function summarize({events,integrity,periodRows,dbFor,decode,skip,segments=1,aut
   if(q)push('DATA_QUALITY',e,i,q)
   if(r&&['LOSS','DEVIATION','PHASE','TIMEBASE'].includes(r.status))push('TIMING',e,i,r.status,{priorIndex:r.priorIndex??null,actual:r.actual,expected:r.expected,miss:r.miss,priorTime:r.prior?.t,relatedErrorIndex:r.relatedErrorIndex??null,relatedError:r.firstBusError?.err||'',nominal:dbFor(e.bus)?.kind==='CAN'?dbFor(e.bus)?.frames.get(e.id)?.cycle??null:null})
   if(r&&['AMBIGUOUS','UNVERIFIED','QUALITY','UNSCHEDULED','SWITCH?'].includes(r.status))push('UNCERTAIN',e,i,r.status)
-  if(e.err||q||e.type==='RTR')continue
+  if(e.err||q||['RTR','REQUEST'].includes(e.type))continue
   let db=dbFor(e.bus);if(!db){unmapped.add(e.bus);continue}
   let frame=db.frames.get(e.id);if(!frame){unmatched.add(e.bus+' '+e.id);continue}
   if(frame.len!==e.data.length)continue
@@ -119,11 +119,11 @@ function summarize({events,integrity,periodRows,dbFor,decode,skip,segments=1,aut
   }
  }
  let unparsed=[...(skip||new Map()).values()].reduce((a,b)=>a+Number(b||0),0),limits=[]
- if(unparsed)limits.push('UNPARSED_RECORDS');if(quality.size)limits.push('INVALID_RECORDS');if(segments>1)limits.push('DISCONTINUOUS_TIMEBASE');if(unmapped.size)limits.push('UNBOUND_CHANNELS');if(unmatched.size)limits.push('UNDEFINED_IDS');if(!auto)limits.push('TIMING_DISABLED');if(signalsLimited)limits.push('SIGNAL_BUDGET');if(!events.length)limits.push('NO_EVENTS');if(!periodRows.some(r=>['OK','LOSS','DEVIATION'].includes(r.status)))limits.push('NO_QUALIFIED_INTERVALS');if(counts.UNCERTAIN)limits.push('TIMING_UNCERTAIN');if(!signalDefinitions)limits.push('NO_DECODED_SIGNALS')
+ if(integrity.limited)limits.push('ANALYSIS_BUDGET');if(unparsed)limits.push('UNPARSED_RECORDS');if(quality.size)limits.push('INVALID_RECORDS');if(segments>1)limits.push('DISCONTINUOUS_TIMEBASE');if(unmapped.size)limits.push('UNBOUND_CHANNELS');if(unmatched.size)limits.push('UNDEFINED_IDS');if(!auto)limits.push('TIMING_DISABLED');if(signalsLimited)limits.push('SIGNAL_BUDGET');if(!events.length)limits.push('NO_EVENTS');if(!periodRows.some(r=>['OK','LOSS','DEVIATION'].includes(r.status)))limits.push('NO_QUALIFIED_INTERVALS');if(counts.UNCERTAIN)limits.push('TIMING_UNCERTAIN');if(!signalDefinitions)limits.push('NO_DECODED_SIGNALS')
  let hypotheses=[]
  // Order investigation by data provenance, direct observable events, then inferred symptoms.
  const add=(code,types,why)=>{let refs=types.map(t=>earliestByType.get(t)).filter(Boolean);hypotheses.push({code,why,refs})}
- if(limits.some(x=>['UNPARSED_RECORDS','INVALID_RECORDS','DISCONTINUOUS_TIMEBASE','UNBOUND_CHANNELS','UNDEFINED_IDS','NO_EVENTS'].includes(x)))add('VERIFY_INPUT',['DATA_QUALITY'],'REVIEW_CAPTURE_AND_DB')
+ if(limits.some(x=>['ANALYSIS_BUDGET','UNPARSED_RECORDS','INVALID_RECORDS','DISCONTINUOUS_TIMEBASE','UNBOUND_CHANNELS','UNDEFINED_IDS','NO_EVENTS'].includes(x)))add('VERIFY_INPUT',['DATA_QUALITY'],'REVIEW_CAPTURE_AND_DB')
  if(counts.BUS_ERROR)add('BUS_COMMUNICATION',['BUS_ERROR'],'CHECK_PHYSICAL_OR_CONTROLLER')
  if(counts.TIMING||missing.length)add('TIMING_OR_AVAILABILITY',['TIMING'],'CHECK_SCHEDULE_TASK_CAPTURE')
  if(counts.SIGNAL_FAULT_STATE||counts.SIGNAL_RANGE)add('ECU_OR_SIGNAL_STATE',['SIGNAL_FAULT_STATE','SIGNAL_RANGE'],'CHECK_ECU_AND_ENCODING')

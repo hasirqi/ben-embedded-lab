@@ -23,6 +23,7 @@ const dir=process.argv[2],expected=JSON.parse(fs.readFileSync(path.join(dir,'exp
  if(e.data!==null)assert.deepEqual(Array.from(a.data),e.data,msg+' payload')
  if(e.bytes!==null)assert.equal(a.type==='RTR'?a.dlc:a.declaredBytes,e.bytes,msg+' byte count')
  assert.equal(a.quality,e.quality||'',msg+' quality')
+ if(e.rawBody)assert.ok(a.raw.includes(e.rawBody),msg+' full raw object body');if(e.err)assert.equal(a.err,e.err,msg+' error type')
  }
  console.log('PASS '+file)
  }catch(e){fail++;console.error('FAIL',e.message)}

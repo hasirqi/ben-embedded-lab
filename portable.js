@@ -18,7 +18,7 @@ window.portableMenu=()=>{
  try{
  // Fetch only the published resources, never the current DOM or local storage.
  const html=await get('index.html')
- const paths=[...html.matchAll(/(?:src|href)="([A-Za-z0-9.-]+\.(?:css|js)(?:\?v=\d+)?)"/g)].map(m=>m[1])
+ const paths=[...html.matchAll(/(?:src|href)="([A-Za-z0-9.-]+\.(?:css|js)(?:\?v=[A-Za-z0-9._-]+)?)"/g)].map(m=>m[1])
  const files={'index.html':html}
  await Promise.all([...paths,'ai-weeks.json','editor.html','swe.html'].map(async name=>{files[name.split('?')[0]]=await get(name)}))
  const rows=JSON.parse(files['ai-weeks.json'])
