@@ -1,0 +1,16 @@
+VERSION ""
+NS_ :
+BS_:
+BU_: A B
+BO_ 291 Drive: 2 A
+ SG_ Torque : 0|8@1+ (0.5,-10) [0|117.5] "Nm" B
+ SG_ Fault : 8|1@1+ (1,0) [0|1] "" B
+BO_ 292 Event: 1 A
+ SG_ Flag : 0|1@1+ (1,0) [0|1] "" B
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
+BA_ "GenMsgCycleTime" BO_ 291 20;
+BA_ "GenMsgCycleTime" BO_ 292 0;
+BA_DEF_ BO_ "GenMsgSendType" ENUM "cyclic","event";
+BA_ "GenMsgSendType" BO_ 291 0;
+BA_ "GenMsgSendType" BO_ 292 1;
+VAL_ 291 Fault 0 "Normal" 1 "Error";

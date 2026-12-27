@@ -1,0 +1,88 @@
+PASS LDF wrap, ordered 10/30, 40ms table, partial excluded
+PASS DBC GenMsgCycleTime and event-driven zero
+PASS DBC declared default and explicit zero precedence
+PASS 10/30 alternating normal from either start phase
+PASS Repeating short interval is NOT valid ordered schedule
+PASS Single missing 10+30 with known table
+PASS CAN one and two missing frames
+PASS Tolerance boundary and outlier
+PASS Jitter RMS excludes loss and switch
+PASS Known phase deviation included in jitter
+PASS Auto switch vs multiple lost slots stays ambiguous
+PASS Explicit schedule switch boundary, no loss
+PASS Duplicate and invalid switch time reject
+PASS Multiple missing counts are ambiguous at wide tolerance
+PASS Overlapping nominal values are ambiguous
+PASS Unknown and frame not scheduled remain unverified
+PASS Loss bound: long arbitrary gap is deviation, no invented loss
+PASS Independent channel and direction tracker
+PASS Physical value and fault flags remain decoded
+PASS Fictional_CAN.trc parser + real profile comparison
+PASS Fictional_CAN.asc parser + real profile comparison
+PASS Fictional_LIN.blf parser + real profile comparison
+PASS TRC 1.0 preserves frame parsing
+PASS TRC 1.1 preserves frame parsing
+PASS TRC 1.2 preserves frame parsing
+PASS TRC 1.3 preserves frame parsing
+PASS TRC 2.0 preserves frame parsing
+PASS candump preserves channel and time
+PASS XLSX export Blob and MIME
+TOTAL 29 passed
+PASS A01 simultaneous incompatible LIN slots not aligned
+PASS A02 one channel cannot assign each ID a different schedule
+PASS Whole-channel valid ordered slots independently hand-calculated
+PASS A03 40ms means 40 or 2×20: retain alternatives
+PASS A04 duplicate timestamp not OK
+PASS A05 wide tolerance overlap direct and loss
+PASS A06 absent LIN ID with ongoing traffic reported
+PASS A06 CAN absent and tail silence only with explicit cyclic definition and continued traffic
+PASS No evidence for empty capture or a single sample
+PASS A07 unscheduled not included in checked intervals
+PASS A08 event with positive nominal period is not cyclic
+PASS DBC attribute absent, unknown enum and mixed type do not pass
+PASS A09 unknown LDF slot makes schedule incomplete
+PASS Conditional LDF event-triggered slot not unconditional
+PASS A10 message-only DBC retained
+PASS A11 source order, row, rollback segment and corrupted row retained
+PASS A12 bad standard ID rejected but extended ID accepted
+PASS A13 classic vs FD preserved
+PASS A14 remote frame preserved and not counted as data
+PASS A15 declared length and DB length separately checked
+PASS Schedule switch splits whole-channel verification
+TOTAL 21 passed, 0 failed
+PASS integrated present: valid 30ms unaffected by 15ms manual fallback; actual error correlation; explicit switch
+PASS click timing alert: actual / expected tracks, cursor and correlated context
+PASS integrated Excel download handler; actual diagnostic rows exported
+PASS Japanese and English diagnostic labels
+PASS auto off preserves manual threshold and old log presentation
+PASS A15 invalid DB length quarantined, not normal
+PASS A16 ID filter retains channel error and full count
+PASS A17 Excel handler with independent raw error (workbook inspected separately)
+PASS discontinuous timebase: no interval across reset; waveform disabled
+PASS P0-07 generic/legacy/unconfirmed DB cannot authorize periodic results; exact confirmed fingerprint works
+PASS ZIP Fictional_Incident.zip: independent Python ZIP entries, CRC and content
+PASS ZIP Fictional_Incident_Stored.zip: independent Python ZIP entries, CRC and content
+PASS Multi-file intake keeps non-logs as unreviewed inventory
+PASS Bad ZIP explicit failure, remaining loose log still listed
+PASS Archive entry count and expanded-size limits
+PASS CRC mismatch rejected rather than parsed
+PASS Unsafe paths blocked, even when entry only inventory
+PASS Encrypted flag rejected
+PASS Duplicate path case-insensitively rejected at loose intake
+PASS Matching coverage distinct IDs and DLC; no identity guarantee
+PASS Raw error precedes explicit fault transition and range event; no causal verdict
+PASS Unconfirmed DB cannot produce signal diagnosis; raw error survives
+PASS Nonzero without explicit enum is not a fault state
+PASS First captured active state not called a transition
+PASS Separate time segments, first evidence separately counted
+PASS Empty or no checked data never reports health
+PASS Signal budget and evidence omission explicit
+PASS Timing ambiguity cannot be promoted to confirmed loss
+TOTAL 18 incident assertions
+PASS package intake -> inventory -> select fault log -> raw errors without unverified DB
+PASS confirmed candidate DB -> error 35ms -> timing/fault/range 60ms; no causal assertion
+PASS evidence click -> waveform cursor and fault signal track
+PASS full incident triage independent of frame filter
+PASS Chinese, Japanese and English triage rendering
+PASS initial triage report export
+PASS second log isolated; no stale evidence or reused confirmation

@@ -659,6 +659,7 @@ const periodReasons={
 }
 const periodText=r=>tr(periodLabels[r.status])
 function lookupDB(channel){
+ if(trace.caseDB)return trace.caseConfirmed&&String(mappingConfirmed.value)==='0'?trace.caseDB.get(channel):undefined
  return trace.demo?trace.sample?.kind===channel.replace(/\d+$/,'')?trace.sample:undefined:(String(mappingConfirmed.value)==='0'&&databases.get(channel)?.schema===2&&databases.get(channel)?.sha256?databases.get(channel):undefined)
 }
 function timingSettings(){
@@ -718,7 +719,7 @@ function renderPeriods(groups,all,graph,settings,events){
  exportBtn.onclick=()=>{
   exportBtn.disabled=true
   try{
-   let meta=[['Setting','Value'],['Tolerance ms',settings.abs],['Tolerance %',settings.pct],['Max suspected losses per gap',settings.maxMissing],['Scope',bus.value+' / '+id.value],['Schedule overrides',periodPlan.value],['Trace',trace.demo?'Demo':file.files[0]?.name||''],['Note','Suspected only; unobserved IDs/slots separately reported, no confirmed losses. Jitter excludes uncertain phase, losses and switches.']]
+   let meta=[['Setting','Value'],['Tolerance ms',settings.abs],['Tolerance %',settings.pct],['Max suspected losses per gap',settings.maxMissing],['Scope',bus.value+' / '+id.value],['Schedule overrides',periodPlan.value],['Trace',trace.demo?'Demo':trace.source||file.files[0]?.name||''],['Note','Suspected only; unobserved IDs/slots separately reported, no confirmed losses. Jitter excludes uncertain phase, losses and switches.']]
    let rawHead=['Index','Source','Position kind','Record/offset','Segment','Time ms','Raw time','Unit','Bus','ID','IDE','Dir','Type','DLC','Declared bytes','Actual bytes','Payload','Error','Quality','Raw record']
    let rawRow=(e,i)=>[i,e.source||trace.source||'Demo',e.position||'',e.record??'',e.segment??0,e.t,e.rawTime??e.t,e.timeUnit||'ms',e.bus,e.id,e.ide||'',e.dir,e.type||(e.err?'ERROR':'DATA'),e.dlc??e.data.length,e.declaredBytes??e.data.length,e.data.length,hexdata(e.data),e.err,trace.integrity?.quality.get(e)||'',e.raw||'']
    meta.push(['Schema','13.1 candidate'],['Evidence scope','RawEvidence and RawErrors: entire capture; intervals: selected scope'],['Capture segments',trace.segments||1],['Source size',trace.sourceSize??''],['Source SHA-256',trace.sha256||'Unavailable'],['Database binding',trace.demo?'Demo':String(mappingConfirmed.value)==='0'?'Confirmed by operator':'Unconfirmed'])
@@ -890,8 +891,9 @@ button(bar,'＋',()=>zoom(.5));button(bar,'−',()=>zoom(2))
 button(bar,'全程|全体|Fit',()=>windowAt(min,max))
 button(bar,'清除 A|A 解除|Clear A',()=>{S.ref=null;values()})
 note.className='focus'
-function focus(j,period=false){
+function focus(j,period=false,signal=null){
 let e=events[j];S.cursor=e.t
+if(signal){let def=groups.get(e.bus+' '+e.id+' '+e.dir)?.defs?.find(t=>t.def.name===signal);if(def&&!tracks.some(t=>t.k===def.k&&t.def===def.def)){if(tracks.length>=6)tracks.pop();tracks.unshift(def);list()}}
 let r=trace.cycleByEvent?.get(e)
 if(r&&(period||periodAlert(r.status))){let k=e.bus+' '+e.id+' '+e.dir;for(let i of [-1,-2])if(!tracks.some(t=>t.k===k&&t.i===i)){if(tracks.length>=6)tracks.pop();tracks.unshift({k,i})}list()}
 let g=groups.get(e.bus+' '+e.id+' '+e.dir),pts=g?.points||[],k=nearest(pts,e.t)
@@ -936,7 +938,7 @@ addTrack({k:picker.value,spec:{bits:m?bits:bits.reverse(),signed:encoding.select
 list()
 let observer=new ResizeObserver(()=>{if(!root.isConnected)observer.disconnect();else if(chart.clientWidth!==W)draw()});observer.observe(chart)
 trace.dispose=()=>observer.disconnect()
-return (j,period=false)=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j,period);root.scrollIntoView({block:'center'})}}
+return (j,period=false,signal=null)=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j,period,signal);root.scrollIntoView({block:'center'})}}
 
 
 
@@ -1121,6 +1123,138 @@ return {matches:matches.sort((a,b)=>b.rank-a.rank),missing}}
 
 
 let trace=null
+// Incident package workflow: one capture at a time, session-only exact bindings.
+let incidentState=null
+const incidentPanel=E('section'),incidentInput=E('input'),incidentPick=E('select'),incidentOpen=E('button'),incidentStatus=E('p'),incidentManifest=E('div'),incidentMap=E('div'),incidentNote=E('textarea')
+incidentPanel.style.cssText='border:1px solid #51e6df;border-radius:10px;padding:16px;margin:10px 0;background:#071621'
+incidentInput.type='file';incidentInput.multiple=true;incidentInput.accept='.zip,.blf,.asc,.trc,.log,.txt,.ldf,.dbc'
+incidentInput.setAttribute('aria-label',tr('故障包或多文件|故障パックまたは複数ファイル|Incident package or files'))
+incidentPick.setAttribute('aria-label',tr('选择日志|ログ選択|Select log'))
+incidentOpen.textContent=tr('分析所选日志|選択ログを分析|Analyze selected log');incidentOpen.disabled=true
+incidentNote.placeholder=tr('客户描述 / 故障现象（可选，本次会话）|申告症状（任意、このセッションのみ）|Reported symptom (optional, session only)')
+incidentNote.rows=2
+incidentPanel.append(E('h3',tr('故障包快速排查|故障パック一次切り分け|Incident quick triage')),E('p',tr('选择 ZIP 或同时选择日志和数据库。只在本地读取；其他文档列为未分析。不同日志独立分析，不自动合并时基。|ZIP またはログとDBを同時選択。端末内で処理し、その他資料は未解析。ログは個別解析し、時刻を自動結合しません。|Select a ZIP or log/database files together. Local-only reading; other documents are listed as not analyzed. Logs are analyzed separately; no automatic time alignment.')),E('small','ZIP ≤128 MiB · LOG ≤64 MiB · DB ≤8 MiB · ≤256 files · 300,000 events/log'),incidentInput,incidentNote,incidentStatus,incidentManifest,incidentPick,incidentOpen,incidentMap)
+dbPanel.before(incidentPanel)
+function resetIncident(){
+ incidentState=null;incidentInput.value='';incidentPick.replaceChildren();incidentOpen.disabled=true;incidentStatus.textContent='';incidentManifest.replaceChildren();incidentMap.replaceChildren();incidentNote.value=''
+}
+function renderIncidentManifest(state){
+ incidentManifest.replaceChildren()
+ let list=E('details');list.append(E('summary',tr('包内文件清单|パック内ファイル一覧|Package inventory')+' · '+state.entries.length))
+ for(let e of state.entries)list.append(E('div',e.path+' · '+e.type+' · '+e.size.toLocaleString()+' B · '+(e.status||tr(e.type==='OTHER'?'未分析|未解析|Not analyzed':'待处理|未処理|Pending'))))
+ for(let w of state.warnings)list.append(E('p','⚠ '+w.path+' · '+w.reason))
+ incidentManifest.append(list)
+}
+async function parseIncidentDB(entry){
+ let buf=await (await entry.read()).arrayBuffer(),txt
+ try{txt=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch{txt=new TextDecoder('windows-1252').decode(buf)}
+ let db=parseDefs(txt,entry.type);db.file=entry.path;db.schema=2;db.sha256=globalThis.crypto?.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),x=>x.toString(16).padStart(2,'0')).join(''):null
+ if(!db.sha256)throw Error('SHA-256 unavailable; use localhost / HTTPS')
+ return db
+}
+function renderIncidentMapping(t,state){
+ incidentMap.replaceChildren()
+ let channels=[...new Set(t.events.map(e=>e.bus))],controls=[],observed=window.BenIncident.observedIds(t.events)
+ incidentMap.append(E('h4',tr('数据库匹配 · 必须确认|DB照合・確認必須|Database matching · confirmation required')))
+ for(let channel of channels){
+  let line=E('div'),sel=E('select'),note=E('small'),kind=channel.startsWith('LIN')?'LIN':channel.startsWith('CAN')?'CAN':'',options=state.dbs.filter(x=>x.db.kind===kind).map(x=>({...x,match:window.BenIncident.matchDatabase(observed,channel,x.db)})).sort((a,b)=>b.match.consistent-a.match.consistent||a.match.mismatch-b.match.mismatch)
+  sel.setAttribute('aria-label',channel+' database');sel.add(new Option(tr('未绑定（仅原始日志）|未割当（生ログのみ）|Unbound (raw only)'),0))
+  for(let [i,o] of options.entries())sel.add(new Option(o.entry.path+' · '+o.match.consistent+'/'+o.match.ids+' ID/length · '+o.match.mismatch+' mismatch',i+1))
+  // A unique fit is a suggested selection, not an authorized binding.
+  if(options[0]?.match.consistent>0&&!options[0].match.mismatch&&(options.length===1||options[0].match.consistent>options[1].match.consistent))sel.value='1'
+  let update=()=>{let o=options[+sel.value-1];note.textContent=o?tr('候选匹配，不证明版本一致|候補一致、版の一致は証明しない|Candidate fit, not proof of revision')+' · SHA-256 '+o.db.sha256.slice(0,16):''}
+  sel.onchange=()=>{update();if(trace===t&&t.caseConfirmed){t.caseConfirmed=false;t.caseDB=new Map();mappingConfirmed.value=1;t.scope=null;refresh()}};update();line.append(E('strong',channel+' '),sel,note);incidentMap.append(line);controls.push({channel,sel,options})
+ }
+ const apply=E('button',tr('已核对项目版本，应用所选数据库|プロジェクト版確認済・選択DBを適用|Verified project revision: apply selected databases'))
+ apply.onclick=()=>{if(trace!==t||incidentState!==state)return;let bindings=new Map()
+ for(let {channel,sel,options} of controls){let option=options[+sel.value-1];if(option)bindings.set(channel,option.db)}
+ t.caseDB=bindings;t.caseConfirmed=true;t.scope=null;mappingConfirmed.value=0;refresh()
+ }
+ incidentMap.append(apply,E('p',tr('没有对应数据库也可先排查原始错误；未绑定通道不做周期与信号判断。选择不同日志须重新核对。|対応DBなしでも生エラーを一次確認できます。未割当CHの周期・信号判定は行いません。別ログ選択後は再確認。|Raw errors remain available without a DB. Unbound channels have no cycle or signal verdict. Reconfirm when selecting another log.')))
+}
+const openIncidentLog=log.run(async current=>{
+ let state=incidentState;if(!state)return
+ let entry=state.logs[+incidentPick.value];if(!entry)return
+ trace?.dispose?.();trace=null;file.value='';reset();periodOn.value=0;incidentMap.replaceChildren()
+ incidentOpen.disabled=true;incidentStatus.textContent=tr('正在读取所选日志…|選択ログを読込中…|Reading selected capture…')
+ try{
+  let t=await parse(await entry.read());if(!current()||incidentState!==state)return
+  // Preserve package-relative identity even if a browser normalizes File.name.
+  for(let e of t.events)e.source=entry.path;for(let e of t.evidence||[])e.source=entry.path
+  t.source=entry.path;t.caseDB=new Map();t.caseConfirmed=false;t.caseState=state;t.caseEntry=entry
+  entry.status='PARSED '+t.events.length+' events';trace=t;renderIncidentMapping(t,state);renderIncidentManifest(state)
+  incidentStatus.textContent=entry.path+' · '+t.events.length+' '+tr('已读取记录，先看原始错误，再确认数据库|読込記録。生エラー確認後にDBを照合|loaded records; inspect raw errors, then confirm DB')
+  present()
+ }catch(e){if(current()&&incidentState===state){trace=null;entry.status='READ FAILED: '+e.message;renderIncidentManifest(state);incidentStatus.textContent='⚠ '+entry.status}}
+ finally{if(incidentState===state)incidentOpen.disabled=false}
+})
+incidentOpen.onclick=openIncidentLog
+incidentInput.onchange=log.run(async current=>{
+ let inputs=[...incidentInput.files];trace?.dispose?.();trace=null;reset();file.value='';incidentState=null;incidentPick.replaceChildren();incidentMap.replaceChildren();incidentManifest.replaceChildren();incidentOpen.disabled=true
+ if(!inputs.length)return
+ incidentStatus.textContent=tr('识别故障包…|パックを識別中…|Cataloguing package…')
+ try{
+  let state=await window.BenIncident.catalog(inputs);if(!current())return
+  state.logs=state.entries.filter(x=>x.type==='LOG');state.dbs=[];incidentState=state
+  let definitions=state.entries.filter(x=>x.type==='LIN'||x.type==='CAN')
+  for(let [i,e] of definitions.entries()){
+   if(i>=24){e.status='DB_LIMIT: not parsed';continue}
+   try{let db=await parseIncidentDB(e);if(!current()||incidentState!==state)return;state.dbs.push({entry:e,db});e.status='DB PARSED '+db.frames.size+' frames'}catch(err){e.status='DB REJECTED: '+err.message}
+  }
+  if(!current()||incidentState!==state)return
+  state.logs.forEach((e,i)=>incidentPick.add(new Option(e.path,i)));if(state.logs.length)incidentPick.value='0';incidentOpen.disabled=!state.logs.length
+  renderIncidentManifest(state)
+  incidentStatus.textContent=state.logs.length+' '+tr('个日志|件のログ|logs')+' · '+state.dbs.length+' DB · '+state.warnings.length+' '+tr('个包读取失败|件のパック読込失敗|package read failures')
+  if(state.logs.length===1)await openIncidentLog()
+ }catch(e){if(current())incidentStatus.textContent='⚠ '+e.message}
+})
+const caseType={BUS_ERROR:'记录中的总线错误|ログ上のバスエラー|Logged bus error',DATA_QUALITY:'数据质量问题|データ品質問題|Data quality issue',TIMING:'周期异常线索|周期異常の手掛かり|Timing clue',UNCERTAIN:'周期/调度待确认|周期・スケジュール要確認|Timing/schedule uncertain',SIGNAL_FAULT_STATE:'明确定义的故障状态|定義された故障状態|Explicit fault state',SIGNAL_RANGE:'超出定义物理范围|定義物理範囲外|Outside defined physical range'}
+const caseCheck={
+ VERIFY_INPUT:'首先确认抓包完整性、过滤、时基和 LDF/DBC 版本；无法证明的通道不作正常判定。|まず取得完全性・フィルタ・時刻・DB版を確認。根拠不足のCHは正常判定しない。|First verify capture integrity, filters, timebase and DB revision; do not pass unverified channels.',
+ BUS_COMMUNICATION:'优先复核 CANoe Trace 的错误类型及同通道请求/响应；再检查物理层、供电、收发器和控制器状态。错误帧本身不能证明具体硬件损坏。|CANoe Traceのエラー種別・同一CHの要求応答を確認。物理層・電源・トランシーバ・制御器状態を調べる。個別HW故障の断定不可。|Review CANoe Trace error type and same-channel request/response; check physical layer, power, transceiver and controller state. An error frame does not prove hardware failure.',
+ TIMING_OR_AVAILABILITY:'检查预期发送任务、LIN 调度/睡眠唤醒、总线负载和采集遗漏；未观测槽位不等于 ECU 确认丢帧。|送信タスク・LIN切替/スリープ復帰・バス負荷・取得漏れを確認。未観測スロットはECU欠落確定ではない。|Check sender task, LIN scheduling/sleep/wake, bus load and capture loss. Unobserved slots are not confirmed ECU frame loss.',
+ ECU_OR_SIGNAL_STATE:'在 CANoe 核对枚举、缩放、原始数据和相关 ECU 内部状态；故障位可能是结果而非起因。|CANoeで列挙・換算・生データ・ECU内部状態を照合。故障ビットは原因ではなく結果の場合がある。|Verify enumeration, scaling, raw data and ECU internal state in CANoe. A fault state may be a consequence rather than a cause.',
+ MODE_OR_AMBIGUITY:'先确认实际调度和运行模式；合法长周期、漏观测、模式切换可能同时解释。|実スケジュール・動作モードを先に確認。正規長周期・未観測・切替の複数解あり。|Confirm actual schedule and operating mode; long intervals, unobserved frames and switches can have multiple explanations.',
+ NO_CAUSE_IDENTIFIED:'尚未找到足够原因证据；请核对客户现象发生时刻，扩大抓包范围并在专业工具复现。|原因根拠不足。発生時刻を確認し、取得範囲を拡大して専用ツールで再現。|Insufficient cause evidence; verify symptom timestamp, expand capture coverage and reproduce in the professional tool.'
+}
+const caseLimits={UNPARSED_RECORDS:'存在未解析记录|未解析記録あり|Unparsed records',INVALID_RECORDS:'存在无效数据|無効データあり|Invalid records',DISCONTINUOUS_TIMEBASE:'时基中断|時間基準の中断|Discontinuous timebase',UNBOUND_CHANNELS:'通道未绑定数据库|DB未割当CH|Unbound channels',UNDEFINED_IDS:'数据库未定义报文|DB未定義ID|Undefined IDs',TIMING_DISABLED:'周期检查关闭|周期照合OFF|Timing disabled',SIGNAL_BUDGET:'信号检查达到处理上限|信号照合上限|Signal check budget reached',NO_EVENTS:'未解析到有效事件|イベントなし|No events',NO_QUALIFIED_INTERVALS:'没有可核对的周期|照合可能な周期なし|No qualified intervals',TIMING_UNCERTAIN:'周期/调度多解|周期・スケジュール不確定|Timing uncertain',NO_DECODED_SIGNALS:'无可解码信号|デコード可能な信号なし|No decoded signals',PACKAGE_FILES_NOT_READ:'包内部分文件未读取|未読込ファイルあり|Some package files unread',OTHER_LOGS_NOT_CORRELATED:'其余日志未关联|他ログ未関連付け|Other logs not correlated'}
+function renderIncidentSummary(result,focus){
+ let p=E('section');p.style.cssText='border:1px solid #51e6df;border-radius:10px;background:#071621;padding:15px;margin:12px 0'
+ p.append(E('h3',tr('初步定位 · 先看这里|一次切り分け・最初に確認|Initial triage · start here')))
+ let conclusion=result.observation==='OBSERVED_CLUES'?'发现可追溯的异常线索，根因尚未确认|追跡可能な異常所見、根本原因は未確定|Traceable abnormal clues found; root cause unconfirmed':result.observation==='INSUFFICIENT_EVIDENCE'?'证据不足，不能判正常|根拠不足、正常判定不可|Insufficient evidence; no pass verdict':'已检查范围暂未发现告警，不代表系统正常|照合範囲に警告なし、システム正常の証明ではない|No alerts in checked scope; not proof of system health'
+ p.append(E('strong',tr(conclusion)),E('p',trace.source+' · '+trace.events.length+' records · SHA-256 '+(trace.sha256?.slice(0,16)||'N/A')))
+ if(trace.caseConfirmed&&String(mappingConfirmed.value)==='0')for(let [ch,db] of trace.caseDB)p.append(E('p',ch+' · '+db.file+' · SHA-256 '+db.sha256.slice(0,16)))
+ if(incidentNote.value.trim())p.append(E('p',tr('客户描述（未验证）|申告内容（未確認）|Reported symptom (unverified)')+': '+incidentNote.value.trim()))
+ let status=E('div');status.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px'
+ for(let [k,label] of [['BUS_ERROR','记录错误|記録エラー|Logged errors'],['TIMING','周期线索|周期所見|Timing clues'],['SIGNAL_FAULT_STATE','故障状态事件|故障状態イベント|Fault states'],['SIGNAL_RANGE','范围事件|範囲イベント|Range events'],['UNCERTAIN','待确认|要確認|Uncertain'],['missing','未观测 ID/槽位|未観測ID/スロット|Unobserved rows']]){
+  let b=E('div');b.style.cssText='border:1px solid #295063;border-radius:7px;padding:9px';b.append(E('strong',k==='missing'?result.missing.length:result.counts[k]||0),E('div',tr(label)));status.append(b)
+ }
+ p.append(status)
+ const jump=x=>{let b=E('button','#'+x.index+' · S'+x.segment+' · '+periodRound(x.t)+' ms · '+x.bus+' '+x.id);b.onclick=()=>focus(x);return b}
+ p.append(E('h4',tr('最早可观测线索（按原始记录顺序；不同时间段不合并）|最初の観測所見（記録順、セグメント別）|Earliest observed clues (source record order; separate segments)')))
+ for(let x of result.first.slice(0,30)){let r=E('div');r.append(jump(x),E('span',' '+tr(caseType[x.type])+' · '+x.detail));p.append(r)}
+ if(result.first.length>30)p.append(E('small','30 / '+result.first.length+' · Excel'))
+ if(!result.first.length)p.append(E('p',tr('没有可定位的事件；检查采集范围及数据库。|位置特定できるイベントなし。取得範囲とDBを確認。|No locatable event; check capture coverage and DB.')))
+ p.append(E('h4',tr('优先复核方向（不是根因结论）|優先確認方向（根本原因の断定ではない）|Prioritized checks (not root-cause conclusions)')))
+ for(let h of result.hypotheses){let r=E('div');r.append(E('p',tr(caseCheck[h.code])));for(let x of h.refs)r.append(jump(x));p.append(r)}
+ if(result.limits.length)p.append(E('p',tr('结论限制：|判定制限：|Conclusion limits: ')+result.limits.map(k=>tr(caseLimits[k]||k)).join(' · ')))
+ if(result.missing.length){let d=E('details');d.append(E('summary',tr('未观测报文|未観測フレーム|Unobserved IDs')+' · '+result.missing.length));for(let x of result.missing.slice(0,30))d.append(E('div',x.bus+' '+x.id+' · S'+x.segment+' · '+x.from+'–'+x.to+' ms · '+x.status));if(result.missing.length>30)d.append(E('p','30 / '+result.missing.length+' · Excel'));p.append(d)}
+ let d=E('details');d.open=true;d.append(E('summary',tr('异常证据时间线|異常エビデンス時系列|Evidence timeline')+' · '+result.total))
+ for(let x of result.evidence.slice(0,35)){let row=E('div');row.style.cssText='border-top:1px solid #295063;padding:5px 0';row.append(jump(x),E('span',' '+tr(caseType[x.type])+' · '+x.detail+(x.expected!=null?' · '+tr('实际|実測|Actual')+' '+x.actual+' ms / '+tr('拟合间隔|適合間隔|Fitted gap')+' '+x.expected+' ms'+(x.nominal!=null?' · '+tr('名义周期|公称周期|Nominal cycle')+' '+x.nominal+' ms':'')+(x.miss>0?' · '+tr('疑似缺失|欠落疑い|Suspected missing')+' '+x.miss:''):'')+(x.relatedError?' · '+tr('相关错误（非因果）|関連エラー（因果ではない）|Related error (not causal)')+': '+x.relatedError:'')));d.append(row)}
+ if(result.total>35)d.append(E('p','35 / '+result.total+' · Excel'));p.append(d)
+ let exportBtn=E('button',tr('导出初步定位报告 Excel|一次切り分け報告 Excel|Export initial triage Excel'));p.append(exportBtn)
+ exportBtn.onclick=()=>{let t=trace,st=t.caseState,clean=x=>x??'',headers=['Type','Event index','Segment','Time ms','Channel','ID','Source','Position','Record','Detail','Prior index','Actual ms','Expected ms','Related error index','Signal','Raw','Physical','Baseline','Payload','Nominal CAN cycle ms','Suspected missing','Related error']
+ let row=x=>[x.type,x.index,x.segment,x.t,x.bus,x.id,x.source,x.position,x.record,x.detail,x.priorIndex,x.actual,x.expected,x.relatedErrorIndex,x.signal,x.raw,x.value,x.baseline,x.payload,x.nominal,x.miss,x.relatedError].map(clean)
+ let sheets=[['Case',[['Item','Value'],['Tool','Incident triage RC1'],['Capture',t.source],['SHA-256',t.sha256||''],['Symptom (unverified)',incidentNote.value.trim()],['Observation',result.observation],['Limits',result.limits.join(' / ')],['Evidence count',result.total],['Omitted detail (cap 5000)',result.omitted],['Records',result.events],['Unparsed',result.unparsed],['Note','Triage only; confirm in CANoe. No causal or system pass verdict.'],['DB binding',t.caseConfirmed&&String(mappingConfirmed.value)==='0'?'Operator confirmed':'Not confirmed'],...([...t.caseDB].map(([ch,db])=>['DB '+ch,db.file+' · '+db.sha256]))]],
+ ['NextChecks',[['Category','Suggested verification','Reference event indices'],...result.hypotheses.map(h=>[h.code,tr(caseCheck[h.code]),h.refs.map(x=>x.index).join(', ')])]],
+ ['FirstEvidence',[headers,...result.first.map(row)]],['Evidence',[headers,...result.evidence.map(row)]],
+ ['Unobserved',[['Bus','ID','Segment','From ms','To ms','Table','Expected','Observed','Status'],...result.missing.map(x=>[x.bus,x.id,x.segment,x.from,x.to,x.table,x.expected,x.observed,x.status].map(clean))]],
+ ['Package',[['Path','Type','Bytes','Disposition'],...st.entries.map(e=>[e.path,e.type,e.size,e.status||'NOT ANALYZED']),...st.warnings.map(w=>[w.path,'ZIP','',w.reason])]]]
+ try{let a=E('a');a.href=URL.createObjectURL(window.workbook(sheets,{numeric:true}));a.download='Ben-incident-triage.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}catch(e){p.append(E('p',tr('报告导出失败|報告出力失敗|Report export failed')+' · '+e.message))}
+ }
+ log.out.append(p)
+}
+
 function present(){
 if(!trace)bad('请选择文件或载入示例|ファイルまたは例を選択|Select a file or load the demo')
 let {events,skip}=trace,L=number(limit),s=id.value.trim().replace(/^0x/i,'').toUpperCase(),ch=bus.value.trim().toUpperCase(),pg=number(page)
@@ -1171,6 +1305,24 @@ if(!trace.demo&&String(mappingConfirmed.value)!=='0')log.out.append(E('p',tr('�
 if(integrity.windows.length)log.table(['Bus','Segment','From ms','To ms','调度表|テーブル|Schedule','槽位匹配（非正常判定）|スロット照合（正常判定ではない）|Slot alignment (not pass)','候选数|候補数|Candidates'],integrity.windows.map(x=>[x.bus,x.segment,x.from,x.to,x.table,x.status,x.candidateCount??'—']),false)
 if(integrity.inventory.length){log.out.append(E('h4',tr('未观测报文/槽位（不是确认丢帧）|未観測フレーム/スロット（欠落確定ではない）|Unobserved IDs/slots (not confirmed loss)')));log.table(['Bus','ID','From ms','To ms','期望槽位|予定スロット|Expected slots','实际观测|観測数|Observed','状态|状態|Status'],integrity.inventory.map(x=>[x.bus,x.id,x.from,x.to,x.expected??'—',x.observed,x.status]),false)}
 let graph
+if(trace.caseState){
+ let full=periodRows
+ if(auto&&(ch||s)){
+  let allGroups=new Map()
+  for(let e of events){if(e.err||integrity.quality.has(e)||e.type==='RTR')continue;let k=e.bus+' '+e.id+' '+e.dir;if(!allGroups.has(k))allGroups.set(k,{k,points:[]});allGroups.get(k).points.push(e)}
+  full=[];for(let g of allGroups.values())full.push(...cycleGroup(g,settings).rows)
+ }
+ let sourceIndices=new Map(events.map((e,i)=>[e,i]))
+ for(let r of full){let cur=sourceIndices.get(r.e),prior=sourceIndices.get(r.prior),list=errorTimes.get(r.e.bus)||[],start=upper(list,prior);r.index=cur;r.priorIndex=prior
+  let candidate=list[start];if(candidate!=null&&candidate<=cur&&(events[candidate].segment??0)===(r.e.segment??0)){r.relatedErrorIndex=candidate;r.firstBusError=events[candidate]}}
+ trace.caseResult=window.BenIncident.summarize({events,integrity,periodRows:full,dbFor:lookupDB,decode:(d,e)=>{let raw=codeOf(d,e);return {raw,label:d.states.get(raw),physical:physical(d,raw)}},skip,segments:trace.segments||1,auto})
+ if(trace.caseState.warnings.length||trace.caseState.entries.some(e=>/REJECTED|FAILED|LIMIT/.test(e.status||'')))trace.caseResult.limits.push('PACKAGE_FILES_NOT_READ')
+ if(trace.caseState.logs.length>1)trace.caseResult.limits.push('OTHER_LOGS_NOT_CORRELATED')
+ renderIncidentSummary(trace.caseResult,x=>{
+  if(ch||s){trace.casePendingFocus=x;id.value=bus.value='';mode.value=0;page.value=1;refresh()}
+  else if(graph){graph(x.index,x.type==='TIMING',x.signal);show(x.index)}else show(x.index)
+ })
+}
 if(auto)renderPeriods(groups,periodRows,(j,p)=>graph?.(j,p),settings,events)
 graph=(trace.segments||1)>1?(j=>show(j)):mountScope(events,issues,groups,ch+'/'+s+'/'+L+'/'+periodOn.value+'/'+periodAbs.value+'/'+periodPct.value+'/'+periodPlan.value,j=>show(j))
 if((trace.segments||1)>1)log.out.append(E('p',tr('检测到时基回退；波形暂停，原始记录保留。|時刻戻りを検出。波形停止、原記録保持。|Timestamp reset detected; waveform disabled, source records retained.')))
@@ -1188,6 +1340,7 @@ for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],
 if(issues.length){
 show(issues[0][0]);let table=issueTable
 issues.slice(0,150).forEach(([j],i)=>{let btn=E('button','#'+j);btn.onclick=()=>graph(j);table.rows[i+1].cells[0].replaceChildren(btn)})}
+if(trace.casePendingFocus){let x=trace.casePendingFocus;delete trace.casePendingFocus;if(graph){graph(x.index,x.type==='TIMING',x.signal);show(x.index)}else show(x.index)}
 if(!rows.length)return
 let total=Math.ceil(rows.length/100)
 pg=Math.min(total,pg);page.value=pg
@@ -1199,7 +1352,7 @@ b.onclick=()=>{show(j);detail.scrollIntoView({block:'center'})}
 send.onclick=()=>{raw.value=hexdata(a.data);decode();select(ci);c.p.scrollIntoView()}
 return [a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue+' '+hexdata(a.data),b,a.data.length&&a.bus.startsWith('CAN')?send:'']}))}
 const demoWave=log.action('波形示例|波形デモ|Wave demo',()=>{
-trace?.dispose?.();file.value='';reset();limit.value=15
+resetIncident();trace?.dispose?.();file.value='';reset();limit.value=15
 let events=[]
 for(let i=0;i<=300;i++){
 let t=i*10
@@ -1224,7 +1377,7 @@ Signal_encoding_types {
 Signal_representation { Temp: DriveTemp; Percent: Load; Flag: ResponseError; }`,'LIN')
 trace={events,skip:new Map(),demo:true,sample};present()})
 log.action('周期诊断示例|周期診断デモ|Cycle diagnostics demo',()=>{
-trace?.dispose?.();file.value='';reset();periodOn.value=0;periodAbs.value=1;periodPct.value=10
+resetIncident();trace?.dispose?.();file.value='';reset();periodOn.value=0;periodAbs.value=1;periodPct.value=10
 let sample=parseDefs('Signals { Level:8,0,A,B; Fault:1,0,B,A; } Frames { Cmd:0x12,A,1 {Level,0;} Status:0x24,B,1 {Fault,0;} } Schedule_tables { Normal {Cmd delay 10 ms; Cmd delay 10 ms; Status delay 20 ms;} Slow {Cmd delay 40 ms; Status delay 40 ms;} }','LIN')
 let events=[0,10,40,50,80,120,130,160,170,200,280,360].map((t,i)=>({t,bus:'LIN1',id:'12',dir:'',err:'',data:[i*4]}))
 for(let [t,v] of [[20,0],[60,0],[100,1],[140,1],[180,0],[240,0],[320,0]])events.push({t,bus:'LIN1',id:'24',dir:'',err:'',data:[v]})
@@ -1234,15 +1387,15 @@ trace={events,skip:new Map(),demo:true,sample}
 periodPlan.value='LIN1,0,Normal\nLIN1,200,Slow';present()})
 let refresh=log.run(present)
 function reset(){mappingConfirmed.value=1;id.value=bus.value='';mode.value=0;page.value=1;limit.value=0;periodPlan.value=''}
-file.onchange=log.run(async current=>{trace?.dispose?.();trace=null;reset();if(!file.files.length)return
+file.onchange=log.run(async current=>{resetIncident();trace?.dispose?.();trace=null;reset();if(!file.files.length)return
 log.msg(tr('读取中…|読込中…|Reading…'));let [t]=await Promise.all([parse(file.files[0]),dbReady]);if(current()){trace=t;refresh();log.out.querySelector('.signalScope')?.scrollIntoView({block:'start'})}})
 for(let x of [id,bus,limit,mode,page,periodOn,periodAbs,periodPct,periodPlan,mappingConfirmed])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
 log.action('筛选|適用|Apply',present)
 log.action('载入故障示例|異常例|Demo trace',async current=>{
-trace?.dispose?.();file.value='';reset();limit.value=15
+resetIncident();trace?.dispose?.();file.value='';reset();limit.value=15
 let t=await parse(new File(['0.000 1 123 Rx d 2 01 02\n0.010 1 123 Rx d 2 02 02\n0.012 1 ErrorFrame\n0.039 1 123 Rx d 2 04 02'], 'test.asc'))
 if(current()){trace=t;trace.demo=true;present()}})
-log.action('清空|消去|Clear',()=>{trace?.dispose?.();trace=null;file.value='';reset()})
+log.action('清空|消去|Clear',()=>{resetIncident();trace?.dispose?.();trace=null;file.value='';reset()})
 if(new URLSearchParams(location.search).get("demo")==="wave")demoWave.click()
 let st=panel('C 结构体|C 構造体|C layout','固定宽度整数、float、double 和一维数组。自然对齐取类型大小与 Pack 的较小值。橙色为填充。以目标 ABI 为准。|固定幅整数・float・double・一次元配列。型サイズと Pack の小さい方に整列。橙はパディング。実機 ABI を確認。|Fixed-width integers, float, double and 1D arrays. Alignment = min(type size, pack). Orange is padding. Verify the target ABI.')
 let decl=st.field('C','uint8_t mode;\nuint32_t timer;\nuint16_t adc[2];\nuint8_t flag;','area',true),pack=st.field('Pack',0,['8','4','2','1'])
