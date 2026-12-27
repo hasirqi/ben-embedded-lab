@@ -43,6 +43,7 @@ with sync_playwright() as pw:
         intervals=list(w['Intervals'].values); print('Interval head',intervals[0])
         assert any(r[12]==1 and 'Suspected loss' in str(r[13]) for r in intervals),intervals
         assert len(list(w['RawEvidence'].values))==21
+        w.close()
     print('PASS real LIN switch: ordered Normal + Slow alignment, missing slot/error, raw evidence workbook')
     # New log must reset confirmation; known time reset blocks waveform.
     with tempfile.TemporaryDirectory() as td:

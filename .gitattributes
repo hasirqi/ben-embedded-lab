@@ -1,0 +1,3 @@
+# Golden fixtures must remain byte-identical on every platform: SHA/CRC and
+# ZIP-vs-loose comparisons intentionally test original bytes, not normalized text.
+tests/fixtures/** -text

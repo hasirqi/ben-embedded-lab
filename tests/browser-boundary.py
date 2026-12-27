@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as td:
         page.get_by_text('Full evidence Excel limited',exact=False).first.wait_for()
         with page.expect_download() as d:page.get_by_role('button',name='Export initial triage Excel',exact=True).click()
         out=tmp/'quick.xlsx';d.value.save_as(out)
-        w=load_workbook(out,read_only=True);assert len(w.sheetnames)==6
+        w=load_workbook(out,read_only=True);assert len(w.sheetnames)==6;w.close()
         print('PASS detailed size limit explicit, compact report downloadable')
         assert not errors,errors
         assert len(req)==start,req[start:]

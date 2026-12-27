@@ -43,6 +43,7 @@ with sync_playwright() as p:
         assert w.sheetnames==['Case','NextChecks','FirstEvidence','Evidence','Unobserved','Package'],w.sheetnames
         rows=list(w['Evidence'].values);print('Evidence rows:',rows[:5])
         assert len(rows)==5,len(rows)
+        w.close()
     print('PASS real XLSX download and independent workbook read')
     pick.select_option(value=pick.locator('option').filter(has_text='Trace_Recovery.asc').get_attribute('value'))
     page.get_by_role('button',name='Analyze selected log',exact=True).click()
