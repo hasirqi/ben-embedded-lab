@@ -1,5 +1,39 @@
 [
   {
+    "date": "2026-12-27",
+    "start": "2026-12-25",
+    "accounts": [
+      2,
+      3,
+      5,
+      8
+    ],
+    "zh": [
+      "波形画出来了，报文读全了吗？",
+      "我想让 AI 帮我把日志画成带信号名和单位的波形。可两条 TRC 2.1 模拟报文都被跳过了，怎么知道图里缺了什么？",
+      "我让 AI 先用这两条报文复现问题，再按格式版本测试，沿着报文、信号定义、物理值一路核对到波形。",
+      "修正后，两条模拟报文都能读到。六个 TRC 版本的测试样本也都显示了预期的信号值。",
+      "我给看图加了一步检查。先核对读入和跳过的条数，再解释曲线上的变化。",
+      "下次我想把预期读入条数和关键采样点的值写进同一张回归检查表。"
+    ],
+    "ja": [
+      "波形は描けた。フレームは全部読めた？",
+      "信号名と単位の付いた波形を AI と作っていたら、TRC 2.1 のテスト用フレームが 2 件とも読み飛ばされた。グラフから抜けたデータをどう見つけるか。",
+      "まず同じ 2 件で問題を再現するよう AI に頼み、次に形式のバージョンごとに、フレームから信号定義、物理値、波形までを照合した。",
+      "修正後は 2 件とも読み込めた。TRC の 6 バージョンのテストデータでも、期待した信号値が表示された。",
+      "波形を読む前に、読み込んだ件数と読み飛ばした件数を確かめる手順を加えた。",
+      "次は、想定する読込件数と主な時点の期待値を一つの回帰テスト用チェックリストにまとめたい。"
+    ],
+    "en": [
+      "The plot looks right. Did every frame make it in?",
+      "I wanted AI to help me plot signals with names and units. When the reader skipped both TRC 2.1 test frames, how could I tell what was missing from the plot?",
+      "I asked AI to reproduce the problem with those same two frames, then check each format version from the raw frames through signal definitions and physical values to the plot.",
+      "After the fix, both frames loaded. Samples for six TRC versions also displayed the expected signal values.",
+      "I added a step before interpreting a waveform. I check how many frames the reader loaded and how many it skipped.",
+      "Next I want to put expected frame counts and values at key sample points on one regression checklist."
+    ]
+  },
+  {
     "date": "2026-12-24",
     "start": "2026-12-21",
     "accounts": [
