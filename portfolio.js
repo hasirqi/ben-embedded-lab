@@ -370,6 +370,221 @@ return {events:events.sort((a,b)=>a.t-b.t),skip}}
 let file=log.field('BLF / ASC / TRC / candump · LOG / TXT','','file',true),id=log.field('ID · HEX'),bus=log.field('通道|チャンネル|Channel'),limit=log.field('间隔上限 ms (0 = OFF)|間隔上限 ms (0 = OFF)|Gap limit ms (0 = OFF)',0,'number'),mode=log.field('显示|表示|Show',0,['全部|すべて|All','仅异常|異常のみ|Alerts']),page=log.field('页码|ページ|Page',1,'number')
 bus.placeholder='CAN1 / LIN1';id.placeholder='123 / 18FF0101x';file.accept='.blf,.asc,.trc,.log,.txt'
 
+// Cycle diagnostics: time units are ms throughout; no network access.
+// A profile lists ordered recurrence intervals (including wraparound).
+function scheduleIntervals(t){
+ const at=new Map(),next=new Map()
+ for(let i=0;i<t.slots.length;i++){let s=t.slots[i],a=at.get(s.name)||[];a.push(i);at.set(s.name,a)}
+ for(let a of at.values())for(let j=0;j<a.length;j++){
+  let i=a[j],n=a[j+1],dt=n==null?t.time+t.slots[a[0]].at-t.slots[i].at:t.slots[n].at-t.slots[i].at
+  next.set(i,t.partial?null:dt)
+ }
+ return t.slots.map((s,i)=>({...s,i,dt:next.get(i)}))
+}
+function periodProfiles(db,frame){
+ if(!db||!frame)return []
+ if(db.kind==='CAN')return Number.isFinite(frame.cycle)&&frame.cycle>0?[{name:'GenMsgCycleTime',seq:[frame.cycle]}]:[]
+ return (db.schedules||[]).flatMap(t=>{
+  if(t.partial||!(t.time>0))return []
+  let seq=scheduleIntervals(t).filter(s=>s.name===frame.name).map(s=>s.dt)
+  return seq.length&&seq.every(n=>Number.isFinite(n)&&n>0)?[{name:t.name,seq}]:[]
+ })
+}
+const periodRound=n=>n==null?null:+n.toFixed(6)
+const periodAlert=s=>['DEVIATION','LOSS','SWITCH?','SWITCH','PHASE','AMBIGUOUS','UNSCHEDULED'].includes(s)
+function parsePeriodPlan(text,lookup){
+ const plan=new Map()
+ for(let line of text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)){
+  let a=line.split(',').map(s=>s.trim()),ch=a[0]?.toUpperCase(),time=Number(a[1]),name=a[2]
+  if(a.length!==3||!/^LIN\d+$/.test(ch)||!a[1]||!Number.isFinite(time)||time<0||!name||!(lookup(ch)?.schedules||[]).some(t=>t.name===name&&!t.partial&&t.time>0))
+   throw Error('LIN channel, ms, Schedule Table: '+line)
+  let list=plan.get(ch)||[];list.push({time,name});plan.set(ch,list)
+ }
+ for(let list of plan.values()){list.sort((a,b)=>a.time-b.time);if(list.some((x,i)=>i&&x.time===list[i-1].time))throw Error('Duplicate schedule switch timestamp')}
+ return plan
+}
+function periodSegment(plan,time){
+ let l=0,h=plan.length
+ while(l<h){let m=(l+h)>>1;if(plan[m].time<=time)l=m+1;else h=m}
+ return l-1
+}
+// The finite phase set follows ordered gaps. Never use a simple unordered set
+// of allowed values: 10,30,10,30 is not the same as arbitrary 10/30.
+function makePeriodTracker(profiles,settings,plan=[]){
+ const cache=new Map(),statesFor=name=>{if(!cache.has(name))cache.set(name,profiles.filter(p=>!name||p.name===name).flatMap(p=>p.seq.map((_,i)=>({p,i})))) ;return cache.get(name)}
+ let previous=null,segment=-2,states=[]
+ const {abs,pct,maxMissing}=settings
+ const tolerance=n=>Math.max(abs,n*pct/100)
+ const close=(actual,expected)=>Math.abs(actual-expected)<=tolerance(expected)+1e-8
+ const names=a=>[...new Set(a.map(x=>x.p.name))].join(' / ')
+ const advance=paths=>{
+  let unique=new Map()
+  for(let x of paths)unique.set(x.s.p.name+'\0'+x.next,{p:x.s.p,i:x.next})
+  states=[...unique.values()]
+ }
+ function paths(pool,actual,missing=false){
+  let out=[]
+  for(let s of pool){
+   let sum=0
+   for(let k=0;k<=(missing?maxMissing:0);k++){
+    sum+=s.p.seq[(s.i+k)%s.p.seq.length]
+    if((missing?k>0:true)&&close(actual,sum))out.push({s,expected:sum,next:(s.i+k+1)%s.p.seq.length,miss:k})
+    // All later sums grow. With pct<100, once above the band no later sum fits.
+    if(sum-tolerance(sum)>actual+1e-8)break
+   }
+  }return out
+ }
+ function nominal(pool,actual){
+  let unique=[...new Set(pool.map(s=>periodRound(s.p.seq[s.i])))]
+  return unique.sort((a,b)=>Math.abs(a-actual)-Math.abs(b-actual)||a-b)[0]??null
+ }
+ function result(status,actual,expected=null,miss=null,source='',note='',jitter=false){
+  return {status,actual:periodRound(actual),expected:periodRound(expected),tol:expected==null?null:periodRound(tolerance(expected)),delta:expected==null?null:periodRound(actual-expected),miss,source,note,jitter}
+ }
+ return function(t){
+  let seg=periodSegment(plan,t),name=plan[seg]?.name||'',all=statesFor(name)
+  let actual=previous==null?null:t-previous
+  previous=t
+  if(segment===-2){segment=seg;states=all;return null}
+  if(seg!==segment){segment=seg;states=all;return result('SWITCH',actual,null,null,name,'BOUNDARY')}
+  if(!all.length)return result(name?'UNSCHEDULED':'UNKNOWN',actual,null,null,name,name?'NOT_IN_TABLE':'NO_PROFILE')
+  if(!states.length)states=all
+  let direct=paths(states,actual)
+  if(direct.length){
+   let values=[...new Set(direct.map(x=>periodRound(x.expected)))];advance(direct)
+   return result(values.length===1?'OK':'AMBIGUOUS',actual,values.length===1?values[0]:null,0,names(states),values.length===1?'MATCH':'OVERLAP',values.length===1)
+  }
+  // Other table fits directly: report a possible switch, not a missing frame.
+  let currentNames=new Set(states.map(s=>s.p.name)),other=paths(all.filter(s=>!currentNames.has(s.p.name)),actual)
+  if(other.length){advance(other);return result('SWITCH?',actual,null,null,names(states),'OTHER_TABLE')}
+  let lost=paths(states,actual,true),resync=paths(all,actual)
+  if(lost.length&&resync.length){
+   advance([...lost,...resync]);return result('AMBIGUOUS',actual,null,null,names(states),'LOSS_OR_PHASE')
+  }
+  if(lost.length){
+   let counts=[...new Set(lost.map(x=>x.miss))],values=[...new Set(lost.map(x=>periodRound(x.expected)))]
+   advance(lost)
+   if(counts.length===1&&values.length===1)return result('LOSS',actual,values[0],counts[0],names(states),'MULTI_SLOT')
+   return result('AMBIGUOUS',actual,null,null,names(states),'MULTIPLE_LOSS')
+  }
+  if(resync.length){advance(resync);return result('PHASE',actual,null,null,names(states),'SEQUENCE')}
+  let expected=nominal(states,actual),source=names(states),uniqueNominal=new Set(states.map(s=>periodRound(s.p.seq[s.i]))).size===1
+  // Reacquire phase after a deviation; don't cascade a single anomaly.
+  states=all
+  return result('DEVIATION',actual,uniqueNominal?expected:null,null,source,uniqueNominal?'OUTSIDE':'OUTSIDE_AMBIG',uniqueNominal)
+ }
+}
+function periodStats(rows){
+ let measured=0,sum=0,min=null,max=null,jitterN=0,jitterSS=0,maxJitter=null,miss=0,alerts=0,known=0,ok=0,counts={}
+ for(let r of rows){
+  counts[r.status]=(counts[r.status]||0)+1
+  if(r.actual!=null){measured++;sum+=r.actual;min=Math.min(min??r.actual,r.actual);max=Math.max(max??r.actual,r.actual)}
+  if(r.status!=='UNKNOWN')known++
+  if(r.status==='OK')ok++
+  if(periodAlert(r.status))alerts++
+  if(r.status==='LOSS')miss+=r.miss
+  if(r.jitter&&r.delta!=null){jitterN++;jitterSS+=r.delta*r.delta;maxJitter=Math.max(maxJitter??0,Math.abs(r.delta))}
+ }
+ return {measured,known,ok,alerts,miss,min,max,mean:measured?periodRound(sum/measured):null,jitterN,maxJitter:periodRound(maxJitter),rms:jitterN?periodRound(Math.sqrt(jitterSS/jitterN)):null,counts}
+}
+
+// Local timing settings and diagnostics. The manual gap limit is a fallback.
+const periodOn=log.field('周期自动校验|周期自動照合|Automatic cycle check',0,['启用|有効|On','关闭|無効|Off'])
+const periodAbs=log.field('最小容差 ms|最小許容差 ms|Absolute tolerance ms',1,'number')
+const periodPct=log.field('相对容差 %|相対許容差 %|Relative tolerance %',10,'number')
+const periodPlan=log.field('LIN 调度切换（可选）|LIN 切替指定（任意）|LIN schedule changes (optional)','','area',true)
+periodPlan.placeholder='LIN1,0,Normal\nLIN1,1000,Slow'
+periodPlan.rows=2
+const cycleHint=E('p',tr('留空自动推断；已知切换时刻可逐行输入 通道,日志时刻ms,表名。容差取 max(ms, % × 期望间隔)。未知周期才使用统一上限。|空欄は推定。既知の切替はチャネル,ログ時刻ms,テーブル名を1行ずつ。許容差=max(ms, % × 期待間隔)。共通上限は周期不明時のみ。|Blank = infer. Known changes: channel, log time ms, table name per line. Tolerance = max(ms, % × expected interval). Gap limit applies only when timing is unknown.'))
+log.form.after(cycleHint)
+const periodLabels={
+ OK:'正常|正常|OK',DEVIATION:'⚠ 周期偏差|⚠ 周期逸脱|⚠ Timing deviation',LOSS:'⚠ 疑似丢帧|⚠ 欠落疑い|⚠ Suspected loss',
+ 'SWITCH?':'⚠ 可能切换|⚠ 切替の可能性|⚠ Possible switch',SWITCH:'⚠ 指定切换边界|⚠ 指定切替境界|⚠ Declared switch boundary',
+ PHASE:'⚠ 顺序不符|⚠ 順序不一致|⚠ Phase mismatch',AMBIGUOUS:'⚠ 多解待确认|⚠ 複数候補|⚠ Ambiguous',
+ UNSCHEDULED:'⚠ 不在指定表|⚠ 指定表にない|⚠ Not in selected table',UNKNOWN:'未定义|未定義|Unknown'
+}
+const periodReasons={
+ MATCH:'按预期顺序到达|期待順で受信|Matched expected sequence',
+ OUTSIDE:'不在当前期望容差内；检查发送任务、总线负载、休眠或采集中断|許容差外。送信処理・バス負荷・スリープ・取得中断を確認|Outside tolerance; check sender task, bus load, sleep or capture interruption',
+ OUTSIDE_AMBIG:'超出候选容差，但相位不唯一；需核对调度|候補の許容差外だが位相未確定。スケジュール確認|Outside candidate bands, phase uncertain; check schedule',
+ MULTI_SLOT:'跨过多个预期出现位置；核查发送端、捕获遗漏及错误帧|複数の予定スロットを経過。送信・取得漏れ・エラーフレームを確認|Spans multiple expected occurrences; check sender, capture loss and error frames',
+ OTHER_TABLE:'另一调度表可解释此间隔；需核对实际调度|別テーブルで説明可能。実際のスケジュールを確認|Another table fits; confirm actual schedule',
+ BOUNDARY:'已指定切换；跨边界不判丢帧|指定切替を横断。欠落判定なし|Declared boundary; no loss verdict across it',
+ SEQUENCE:'间隔值可匹配但顺序不符；重新同步|間隔は一致するが順序不一致。再同期|Interval fits but phase order does not; resync',
+ OVERLAP:'容差内有多个不同期望值|許容差内に複数の期待値|Multiple nominal values within tolerance',
+ LOSS_OR_PHASE:'可能丢帧或相位改变|欠落または位相変化の可能性|Loss or phase change both fit',
+ MULTIPLE_LOSS:'可能丢帧数不唯一|欠落数の候補が複数|Multiple loss counts fit',
+ NOT_IN_TABLE:'指定表无该固定时隙，不能判周期|指定表に固定スロットなし。周期判定不可|No fixed slot in selected table',
+ NO_PROFILE:'数据库无可用周期；检查匹配、旧库或事件型帧|周期定義なし。照合・旧DB・イベント型を確認|No usable cycle; check mapping, legacy DB or event-driven traffic'
+}
+const periodText=r=>tr(periodLabels[r.status])
+function lookupDB(channel){
+ return trace.demo?trace.sample?.kind===channel.replace(/\d+$/,'')?trace.sample:undefined:(databases.get(channel)||databases.get(channel.replace(/\d+$/,'')))
+}
+function timingSettings(){
+ let abs=number(periodAbs),pct=number(periodPct)
+ if(abs<0||pct<0||pct>=100)bad('容差须 ≥0 且相对容差 <100%|許容差は0以上、相対は100%未満|Tolerance ≥0 and relative tolerance <100%')
+ let plan
+ try{plan=parsePeriodPlan(periodPlan.value,lookupDB)}catch(e){bad('调度输入无效|スケジュール指定が無効|Invalid schedule plan') }
+ return {abs,pct,maxMissing:8,plan}
+}
+function cycleGroup(g,settings){
+ let [channel,id]=g.k.split(' '),database=lookupDB(channel),frame=database?.frames.get(id)
+ let profiles=periodProfiles(database,frame),plan=settings.plan.get(channel)||[]
+ let tracker=makePeriodTracker(profiles,settings,plan),rows=[],prior=null
+ for(let e of g.points){
+  let r=tracker(e.t)
+  if(r){Object.assign(r,{e,prior,group:g.k,frame:frame?.name||'',db:database?.file||(trace.demo?'Demo':'')})
+   rows.push(r)}
+  prior=e
+ }
+ return {rows,profiles,frame,db:database,stats:periodStats(rows)}
+}
+function renderPeriods(groups,all,graph,settings,events){
+ const p=E('section');p.style.cssText='border:1px solid #295063;border-radius:9px;padding:12px;margin:15px 0'
+ log.out.append(p);p.append(E('h4',tr('通信周期诊断|通信周期診断|Communication cycle diagnostics')))
+ let counts=periodStats(all)
+ let a=E('div');a.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px'
+ for(let [title,value,col] of [
+  ['有周期依据的间隔|周期定義のある間隔|Defined intervals',counts.known,'#51e6df'],
+  ['未定义间隔|未定義間隔|Undefined intervals',counts.measured-counts.known,'#a5bbce'],
+  ['待确认间隔|要確認間隔|Review intervals',counts.alerts,'#ffc484'],
+  ['疑似丢帧数|欠落疑い数|Suspected missing',counts.miss,'#ffc484'],
+  ['最大绝对抖动 ms|最大絶対ジッタ ms|Max abs jitter ms',counts.maxJitter??'—','#51e6df']]){
+  let box=E('div'),v=E('strong',value);box.style.cssText='background:#071621;padding:10px;border-radius:6px';v.style.cssText='display:block;font-size:24px;color:'+col
+  box.append(v,E('small',tr(title)));a.append(box)
+ }p.append(a)
+ p.append(E('p',tr('橙色 = 疑似周期问题或切换，红色 = 日志错误。丢帧和原因均为线索，不是根因结论。丢帧行的期望值为跨越的多个间隔之和。未出现的 ID、首尾截断不计丢帧。|橙=周期問題または切替候補、赤=ログエラー。欠落・原因は手掛かりであり断定しません。欠落行の期待値は複数間隔の合計。未出現IDと記録両端は対象外。|Amber = timing issue or switch candidate; red = logged error. Loss and cause are clues, not conclusions. For loss rows, expected gap is the sum of crossed intervals. Entirely absent IDs and capture edges are excluded.').trim()))
+ const exportBtn=E('button',tr('导出周期诊断 Excel|周期診断 Excel 出力|Export cycle diagnostics Excel'))
+ p.append(exportBtn)
+ const headings=['Bus','ID','Dir','Frame','DB','设计周期序列 ms|設計間隔列 ms|Nominal sequence ms','间隔数|間隔数|Intervals','正常|正常|OK','待确认|要確認|Review','疑似丢帧|欠落疑い|Suspected lost','Min ms','Mean ms','Max ms','Max abs jitter ms','RMS jitter ms','抖动样本数|ジッタ件数|Jitter samples']
+ const summaries=[...groups.values()].filter(g=>g.period).map(g=>{
+  let a=g.period,s=a.stats,[ch,id,dir]=g.k.split(' ')
+  return [ch,id,dir,a.frame?.name||'',a.db?.file||(trace.demo?'Demo':''),a.profiles.map(p=>p.name+': '+p.seq.map(periodRound).join(' → ')).join(' / '),s.measured,s.ok,s.alerts,s.miss,s.min,s.mean,s.max,s.maxJitter,s.rms,s.jitterN]
+ })
+ const detailHead=['#','Bus','ID','Dir','Frame','DB','前一帧 ms|前フレーム ms|Previous ms','当前帧 ms|現在フレーム ms|Current ms','实际 ms|実測 ms|Actual ms','期望 ms|期待 ms|Expected ms','容差 ms|許容差 ms|Tolerance ms','偏差 ms|偏差 ms|Deviation ms','疑似丢帧|欠落疑い|Suspected lost','判定|判定|Status','候选调度|候補テーブル|Candidate table','原因线索|原因の手掛かり|Diagnostic clue','前一数据|前データ|Previous payload','当前数据|現データ|Current payload','期间同通道错误数|間隔内同一CHエラー数|Same-channel errors in gap','首个相关错误|最初の関連エラー|First correlated error']
+ const row=r=>[r.index,...r.group.split(' '),r.frame,r.db,periodRound(r.prior.t),periodRound(r.e.t),r.actual,r.expected,r.tol,r.delta,r.miss,periodText(r),r.source,tr(periodReasons[r.note]),hexdata(r.prior.data),hexdata(r.e.data),r.busErrors,r.firstBusError?periodRound(r.firstBusError.t)+' ms · '+r.firstBusError.err:'']
+ const clean=r=>r.map(x=>x??'')
+ let alerts=all.filter(r=>periodAlert(r.status))
+ exportBtn.onclick=()=>{
+  exportBtn.disabled=true
+  try{
+   let meta=[['Setting','Value'],['Tolerance ms',settings.abs],['Tolerance %',settings.pct],['Max suspected losses per gap',settings.maxMissing],['Scope',bus.value+' / '+id.value],['Schedule overrides',periodPlan.value],['Trace',trace.demo?'Demo':file.files[0]?.name||''],['Note','Suspected only; no leading/trailing or entirely absent frames. Jitter excludes uncertain phase, losses and switches.']]
+   let sheets=[['Settings',meta],['Summary',[headings.map(tr),...summaries.map(clean)]],['Intervals',[detailHead.map(tr),...all.map(r=>clean(row(r)))]],['Alerts',[detailHead.map(tr),...alerts.map(r=>clean(row(r)))]]]
+   let a=E('a');a.href=URL.createObjectURL(window.workbook(sheets,{numeric:true}));a.download='Ben-cycle-diagnostics.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+  }catch(err){log.msg(tr('导出失败；缩小筛选范围后重试。|出力失敗。絞り込んで再試行。|Export failed; narrow the filter and retry.'),true)}
+  finally{exportBtn.disabled=false}
+ }
+ if(summaries.length)log.table(headings,summaries.map(clean),true)
+ const caption=E('h4',tr('周期异常 · 点击定位波形|周期異常 · クリックで波形へ|Timing alerts · locate on waveform'));log.out.append(caption)
+ if(!alerts.length)log.out.append(E('p',counts.known?tr('未发现周期异常（仅限可校验间隔）。|照合可能な間隔に異常なし。|No timing alerts among checkable intervals.'):tr('没有可校验周期；先导入对应的 LDF 或 DBC。|周期照合不可。対応LDF/DBCを読込。|No checkable cycle; import the matching LDF or DBC.')))
+ else log.table(['#','Bus','ID','Dir','ms','实际 ms|実測 ms|Actual ms','期望 ms|期待 ms|Expected ms','偏差 ms|偏差 ms|Deviation ms','判定|判定|Status','同通道错误|同一CHエラー|Channel errors','线索|手掛かり|Clue'],alerts.slice(0,150).map(r=>{
+  let b=E('button','#'+r.index);b.onclick=()=>graph(r.index,true)
+  return [b,...r.group.split(' '),periodRound(r.e.t),r.actual??'—',r.expected??'—',r.delta??'—',periodText(r),r.busErrors,tr(periodReasons[r.note])]
+ }),false)
+ if(alerts.length>150)log.out.append(E('small','150 / '+alerts.length+' · Excel'))
+}
+
 function mountScope(events,issues,groups,key,inspect){
 if(!groups.size)return
 const root=E('div'),canvas=E('canvas'),chart=E('div'),legend=E('div'),bar=E('div'),read=E('div'),controls=E('div'),picker=E('select'),source=E('select'),note=E('div')
@@ -404,14 +619,14 @@ if(!g.changes.size&&g.width&&tracks.length<6)tracks.push({k:g.k,i:0})}
 state=trace.scope={key,rawTracks:tracks.slice(),tracks:matches.length?matches.slice(0,6):tracks,a:min,b:max,cursor:issues.length?events[issues[0][0]].t:max,ref:null,issue:0}
 }
 let S=state,tracks=S.tracks,W=0,Ht=0,left=62,right=16,dx=1,range=1,cache=new Map()
-const label=t=>t.k.trim()+' / '+(t.def?(t.def.fault?'⚑ ':'')+t.def.name+(t.def.unit?' ['+t.def.unit+']':''):t.spec?t.spec.name:t.i<0?'Δt ms':'B'+t.i)
+const label=t=>t.k.trim()+' / '+(t.def?(t.def.fault?'⚑ ':'')+t.def.name+(t.def.unit?' ['+t.def.unit+']':''):t.spec?t.spec.name:t.i===-1?'Δt ms':t.i===-2?tr('期望间隔 ms|期待間隔 ms|Expected gap ms'):t.i===-3?tr('偏差 ms|偏差 ms|Deviation ms'):'B'+t.i)
 const fmt=v=>v==null?'—':String(+v.toFixed(5))
 const button=(p,s,fn)=>{let b=E('button',tr(s));b.onclick=fn;p.append(b);return b}
 function nearest(a,t){let l=0,h=a.length;while(l<h){let m=(l+h)>>1;if(a[m].t<=t)l=m+1;else h=m}return l-1}
 function val(t,e,j){
 if(!e)return null
 if(t.def)return e.data.length===t.dlc?physical(t.def,codeOf(t.def,e)):null
-if(!t.spec)return t.i<0?(j?+(e.t-groups.get(t.k).points[j-1].t).toFixed(5):null):e.data[t.i]??null
+if(!t.spec){if(t.i===-2||t.i===-3){let r=trace.cycleByEvent?.get(e);return t.i===-2?r?.expected??null:r?.delta??null}return t.i<0?(j?+(e.t-groups.get(t.k).points[j-1].t).toFixed(5):null):e.data[t.i]??null}
 let {bits,signed,f,o}=t.spec,x=0
 for(let k of bits){if(k>=e.data.length*8)return null;x=x*2+((e.data[k>>3]>>(k%8))&1)}
 if(signed&&x>=2**(bits.length-1))x-=2**bits.length
@@ -518,13 +733,15 @@ button(bar,'＋',()=>zoom(.5));button(bar,'−',()=>zoom(2))
 button(bar,'全程|全体|Fit',()=>windowAt(min,max))
 button(bar,'清除 A|A 解除|Clear A',()=>{S.ref=null;values()})
 note.className='focus'
-function focus(j){
+function focus(j,period=false){
 let e=events[j];S.cursor=e.t
+let r=trace.cycleByEvent?.get(e)
+if(r&&(period||periodAlert(r.status))){let k=e.bus+' '+e.id+' '+e.dir;for(let i of [-1,-2])if(!tracks.some(t=>t.k===k&&t.i===i)){if(tracks.length>=6)tracks.pop();tracks.unshift({k,i})}list()}
 let g=groups.get(e.bus+' '+e.id+' '+e.dir),pts=g?.points||[],k=nearest(pts,e.t)
 let unit=pts.length>1?(pts.at(-1).t-pts[0].t)/(pts.length-1):(max-min)/30
 let half=Math.max(0.001,unit*4)
-windowAt(e.t-half,e.t+half)
-note.textContent='#'+j+'   '+fmt(e.t)+' ms · '+e.bus+' '+e.id+'   '+(e.err||'Δt')
+windowAt(r&&(period||periodAlert(r.status))?Math.min(e.t-half,r.prior.t-half/2):e.t-half,e.t+half)
+note.textContent='#'+j+'   '+fmt(e.t)+' ms · '+e.bus+' '+e.id+'   '+(e.err||(r?periodText(r)+' · Δt '+fmt(r.actual)+' / '+fmt(r.expected)+' ms · '+tr(periodReasons[r.note]):'Δt'))
 if(rowsReady())inspect(j)}
 function rowsReady(){return !+mode.value||issues.length>0}
 if(issues.length){
@@ -538,7 +755,7 @@ function choices(){let g=groups.get(picker.value);source.replaceChildren()
 if(!g)return
 g.defs.forEach((t,i)=>source.add(new Option((t.changed?'● ':'')+(t.def.fault?'⚑ ':'')+t.def.name+(t.def.unit?' ['+t.def.unit+']':''),'s'+i)))
 for(let i=0;i<g.width;i++)source.add(new Option('B'+i+(g.changes.has(i)?' •':''),i))
-source.add(new Option('Δt ms',-1))}
+source.add(new Option('Δt ms',-1));if(g.period?.rows.some(r=>r.expected!=null)){source.add(new Option(tr('期望间隔 ms|期待間隔 ms|Expected gap ms'),-2));source.add(new Option(tr('偏差 ms|偏差 ms|Deviation ms'),-3))}}
 picker.onchange=choices;choices()
 if(valid.length){
 picker.setAttribute('aria-label','Bus ID');source.setAttribute('aria-label','Byte')
@@ -562,7 +779,7 @@ addTrack({k:picker.value,spec:{bits:m?bits:bits.reverse(),signed:encoding.select
 list()
 let observer=new ResizeObserver(()=>{if(!root.isConnected)observer.disconnect();else if(chart.clientWidth!==W)draw()});observer.observe(chart)
 trace.dispose=()=>observer.disconnect()
-return j=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j);root.scrollIntoView({block:'center'})}}
+return (j,period=false)=>{S.issue=Math.max(0,issues.findIndex(r=>r[0]===j));focus(j,period);root.scrollIntoView({block:'center'})}}
 
 
 
@@ -641,6 +858,9 @@ if(a&&(a[1]==='SG_MUL_VAL_'||!/^\s*0\s*;/.test(a[4])))exclude.add(idOf(+a[2])+'/
 let v=line.match(/^\s*VAL_\s+(\d+)\s+(\w+)\s+(.*)/)
 if(v){let d=frames.get(idOf(+v[1]))?.signals.find(x=>x.name===v[2])
 if(d)for(let [,n,t] of v[3].matchAll(/(-?\d+)\s+"([^"]*)"/g))d.states.set(+n,t)}}
+// A message-scoped DBC default is applicable only when the attribute is declared.
+let defaultCycle=/^\s*BA_DEF_\s+BO_\s+"GenMsgCycleTime"\s+/m.test(text)?Number(text.match(/^\s*BA_DEF_DEF_\s+"GenMsgCycleTime"\s+([\d.]+)\s*;/m)?.[1]):NaN
+if(Number.isFinite(defaultCycle)&&defaultCycle>0)for(let g of frames.values())g.cycle=defaultCycle
 for(let [,id,cycle] of text.matchAll(/^\s*BA_\s+"GenMsgCycleTime"\s+BO_\s+(\d+)\s+([\d.]+)\s*;/gm)){
 let g=frames.get(idOf(+id));if(g)g.cycle=+cycle}
 for(let g of frames.values()){
@@ -711,7 +931,7 @@ dbInput.disabled=false;dbInput.value='';updateDB()}
 function matchDefs(items){
 let matches=[],missing=0
 for(let g of items){
-let [channel,id]=g.k.split(' '),db=trace.demo?trace.sample:(databases.get(channel)||databases.get(channel.replace(/\d+$/,''))),frame=db?.frames.get(id)
+let [channel,id]=g.k.split(' '),db=lookupDB(channel),frame=db?.frames.get(id)
 g.defs=[]
 if(!frame||!g.points.length)continue
 if(!g.points.some(e=>e.data.length===frame.len)){missing++;continue}
@@ -738,8 +958,11 @@ if(!trace)bad('请选择文件或载入示例|ファイルまたは例を選択|
 let {events,skip}=trace,L=number(limit),s=id.value.trim().replace(/^0x/i,'').toUpperCase(),ch=bus.value.trim().toUpperCase(),pg=number(page)
 if(L<0||pg<1||!Number.isInteger(pg)||s&&!/^[\dA-F]+X?$/.test(s))bad()
 trace.dispose?.();let groups=new Map(),stats=new Map(),prev=new Map(),rows=[],issues=[],errors=0,gaps=0
+const auto=periodOn.value==='0',settings=auto?timingSettings():null,indices=new Map(),errorTimes=new Map(),selected=[]
+trace.cycleByEvent=new Map()
 events.forEach((a,i)=>{
 let key=a.bus+' '+a.id+' '+a.dir,dt='',issue=a.err
+if(issue){let list=errorTimes.get(a.bus)||[];list.push(i);errorTimes.set(a.bus,list)}
 if(!issue){if(prev.has(key))dt=+(a.t-prev.get(key)).toFixed(5);prev.set(key,a.t)}
 if(ch&&ch!==a.bus||s&&s.replace(/^0+(?=.)/,'')!==a.id.toUpperCase().replace(/^0+(?=.)/,''))return
 let g=groups.get(key)
@@ -753,24 +976,41 @@ if(!stat){stat=[a.bus,a.id,a.dir,0,0,null,null];stats.set(key,stat)}
 if(issue)stat[4]++
 else{stat[3]++;if(dt!==''){stat[5]=Math.min(stat[5]??dt,dt);stat[6]=Math.max(stat[6]??dt,dt)}}
 if(issue)errors++
-else if(L&&dt>L){gaps++;issue='⚠ Δt'}
-if(issue)issues.push([i,a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue])
-if(!+mode.value||issue)rows.push([i,dt,issue])})
-log.msg((trace.format?trace.format+' · ':'')+tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+'  ·  Δt > '+L+' ms × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
+indices.set(a,i);selected.push([i,dt,issue])})
+let periodRows=[]
+function upper(a,n){let l=0,h=a.length;while(l<h){let m=(l+h)>>1;if(a[m]<=n)l=m+1;else h=m}return l}
+if(auto)for(let g of groups.values()){
+ g.period=cycleGroup(g,settings)
+ for(let r of g.period.rows){r.index=indices.get(r.e);let list=errorTimes.get(r.e.bus)||[];let first=upper(list,indices.get(r.prior));r.busErrors=upper(list,r.index)-first;r.firstBusError=r.busErrors?events[list[first]]:null;trace.cycleByEvent.set(r.e,r);periodRows.push(r)}
+}
+periodRows.sort((a,b)=>a.index-b.index)
+for(let [i,dt,issue] of selected){
+ let a=events[i],r=trace.cycleByEvent.get(a)
+ if(!issue&&r&&periodAlert(r.status))issue=periodText(r)
+ else if(!issue&&L&&dt!==''&&dt>L&&(!auto||!r||r.status==='UNKNOWN')){gaps++;issue='⚠ Δt'}
+ if(issue)issues.push([i,a.t.toFixed(5),a.bus,a.id,a.dir,dt,issue])
+ if(!+mode.value||issue)rows.push([i,dt,issue])
+}
+log.msg((trace.format?trace.format+' · ':'')+tr('已读|読込|Read')+' '+events.length+'  ·  '+tr('筛选结果|表示対象|Matched')+' '+rows.length+'  ·  ERROR '+errors+'  ·  '+tr('备用阈值告警|共通上限警告|Fallback gap alerts')+' ('+L+' ms) × '+gaps+'\n'+tr('跳过|除外|Skipped')+' '+([...skip].map(x=>x.join(' × ')).join(', ')||0),!!skip.size||!events.length)
 if(!events.length)log.msg(tr('未解析到支持的帧。请检查日志格式或导出十六进制 ASC / TRC。|対応フレームなし。形式を確認するか HEX ASC / TRC で出力してください。|No supported frames. Verify the format or export hex ASC / TRC.'),true)
-let graph=mountScope(events,issues,groups,ch+'/'+s+'/'+L,j=>show(j))
-log.out.append(E('p',tr('Δt 按通道、ID、方向比较相邻有效帧。超时仅作线索，按实际调度设置。点击定位查看全总线上下文。|Δt は同一チャネル・ID・方向の正常フレーム間隔。超過は参考値。前後の全チャネルを確認できます。|Δt compares valid frames by channel, ID and direction. Set limits per schedule. Gaps are clues only. Inspect nearby traffic across channels.')))
+let graph
+if(auto)renderPeriods(groups,periodRows,(j,p)=>graph?.(j,p),settings,events)
+graph=mountScope(events,issues,groups,ch+'/'+s+'/'+L+'/'+periodOn.value+'/'+periodAbs.value+'/'+periodPct.value+'/'+periodPlan.value,j=>show(j))
+log.out.append(E('p',tr('Δt 按通道、ID、方向比较相邻有效帧。点击异常定位查看全总线上下文。|Δt は同一チャネル・ID・方向の正常フレーム間隔。前後の全チャネルを確認できます。|Δt compares valid frames by channel, ID and direction. Select alerts to inspect nearby traffic across channels.')))
 if(stats.size){log.out.append(E('h4',tr('通道与 ID 统计 · 不受仅异常开关影响|チャネルと ID 別集計・異常のみの設定を除く|Channel and ID summary · includes normal traffic')))
 log.table(['Bus','ID','Dir','Frames','Errors','Min ms','Max ms'],[...stats.values()].map(r=>r.map(x=>x??'–')),true)}
-if(!rows.length)return
 if(issues.length)log.out.append(E('h4',tr('异常列表|異常一覧|Alerts')))
 if(issues.length)log.table(['#','ms','Bus','ID','Dir','Δ ms','Event'],issues,true)
-const detail=E('div');log.out.append(detail)
+let issueTable=issues.length?log.out.querySelectorAll('table')[log.out.querySelectorAll('table').length-1]:null
+const detail=E('div');let scope=log.out.querySelector('.signalScope');if(scope)scope.after(detail);else log.out.append(detail)
 function show(j){detail.replaceChildren(E('h4',tr('事件前后 ± 5 帧|前後 5 フレーム|Context ± 5 frames')))
+let r=trace.cycleByEvent.get(events[j])
+if(r){detail.append(E('p',periodText(r)+' · '+tr(periodReasons[r.note])+' · '+tr('同通道间隔内错误：|間隔内の同一CHエラー: |Same-channel errors in gap: ')+r.busErrors+(r.firstBusError?' ('+periodRound(r.firstBusError.t)+' ms · '+r.firstBusError.err+')':'')+' · '+periodRound(r.prior.t)+' → '+periodRound(r.e.t)+' ms'));detail.append(E('p',hexdata(r.prior.data)+' → '+hexdata(r.e.data)))}
 for(let k=Math.max(0,j-5);k<=Math.min(events.length-1,j+5);k++){let a=events[k],x=E('div',(k===j?'▶ ':'')+a.t.toFixed(5)+' ms  '+a.bus+' '+a.id+' '+a.dir+' '+a.err+' '+hexdata(a.data));x.style.cssText='overflow-wrap:anywhere;font:14px/1.8 monospace;color:'+(k===j?'#ffc484':'#bcdbed');detail.append(x)}}
 if(issues.length){
-show(issues[0][0]);let table=log.out.querySelectorAll('table')[1]
+show(issues[0][0]);let table=issueTable
 issues.slice(0,150).forEach(([j],i)=>{let btn=E('button','#'+j);btn.onclick=()=>graph(j);table.rows[i+1].cells[0].replaceChildren(btn)})}
+if(!rows.length)return
 let total=Math.ceil(rows.length/100)
 pg=Math.min(total,pg);page.value=pg
 log.out.append(E('p',pg+' / '+total))
@@ -805,11 +1045,20 @@ Signal_encoding_types {
 }
 Signal_representation { Temp: DriveTemp; Percent: Load; Flag: ResponseError; }`,'LIN')
 trace={events,skip:new Map(),demo:true,sample};present()})
+log.action('周期诊断示例|周期診断デモ|Cycle diagnostics demo',()=>{
+trace?.dispose?.();file.value='';reset();periodOn.value=0;periodAbs.value=1;periodPct.value=10
+let sample=parseDefs('Signals { Level:8,0,A,B; Fault:1,0,B,A; } Frames { Cmd:0x12,A,1 {Level,0;} Status:0x24,B,1 {Fault,0;} } Schedule_tables { Normal {Cmd delay 10 ms; Cmd delay 10 ms; Status delay 20 ms;} Slow {Cmd delay 40 ms; Status delay 40 ms;} }','LIN')
+let events=[0,10,40,50,80,120,130,160,170,200,280,360].map((t,i)=>({t,bus:'LIN1',id:'12',dir:'',err:'',data:[i*4]}))
+for(let [t,v] of [[20,0],[60,0],[100,1],[140,1],[180,0],[240,0],[320,0]])events.push({t,bus:'LIN1',id:'24',dir:'',err:'',data:[v]})
+events.push({t:90,bus:'LIN1',id:'12',dir:'',err:'LIN RX ERROR',data:[]})
+events.sort((a,b)=>a.t-b.t)
+trace={events,skip:new Map(),demo:true,sample}
+periodPlan.value='LIN1,0,Normal\nLIN1,200,Slow';present()})
 let refresh=log.run(present)
-function reset(){id.value=bus.value='';mode.value=0;page.value=1;limit.value=0}
+function reset(){id.value=bus.value='';mode.value=0;page.value=1;limit.value=0;periodPlan.value=''}
 file.onchange=log.run(async current=>{trace?.dispose?.();trace=null;reset();if(!file.files.length)return
 log.msg(tr('读取中…|読込中…|Reading…'));let [t]=await Promise.all([parse(file.files[0]),dbReady]);if(current()){trace=t;refresh();log.out.querySelector('.signalScope')?.scrollIntoView({block:'start'})}})
-for(let x of [id,bus,limit,mode,page])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
+for(let x of [id,bus,limit,mode,page,periodOn,periodAbs,periodPct,periodPlan])x.onchange=()=>{if(trace){if(x!==page)page.value=1;refresh()}}
 log.action('筛选|適用|Apply',present)
 log.action('载入故障示例|異常例|Demo trace',async current=>{
 trace?.dispose?.();file.value='';reset();limit.value=15
@@ -937,10 +1186,7 @@ function states(d){return Array.from(d.states,([k,v])=>k+' = '+v).join(' · ')}
 function startBit(d){return d.start??(db.kind==='LIN'?d.bits.at(-1):'—')}
 function orderOf(d){return (d.intel==null?(db.kind==='LIN'?'Intel':'—'):d.intel?'Intel':'Motorola')+(d.signed?' S':' U')}
 function scheduleRows(t){
-let times=new Map()
-for(let s of t.slots){if(!times.has(s.name))times.set(s.name,[]);times.get(s.name).push(s.at)}
-return t.slots.map((s,i)=>{let a=times.get(s.name),j=a.indexOf(s.at),dt=(a[j+1]??a[0]+t.time)-s.at
-return {...s,i,dt:t.partial?'—':textN(dt),g:frameByName.get(s.name)}})}
+return scheduleIntervals(t).map(s=>({...s,dt:s.dt==null?'—':textN(s.dt),g:frameByName.get(s.name)}))}
 let frameByName=new Map(),payload=new Map()
 let jumpBar=xp.form.nextElementSibling
 btn(jumpBar,tr('位图 ↓|ビット配置 ↓|Bit map ↓'),()=>bitArea.scrollIntoView())

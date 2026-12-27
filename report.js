@@ -13,7 +13,7 @@ function archive(files){
  }
  return new Blob([...data,...dir,pack(I(0x06054b50),H(0),H(0),H(dir.length/2),H(dir.length/2),I(size),I(offset),H(0))],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
 }
-function workbook(tabs){
+function workbook(tabs,options={}){
 let ns='http://schemas.openxmlformats.org/',rel=ns+'officeDocument/2006/relationships',sheet=ns+'spreadsheetml/2006/main',type='application/vnd.openxmlformats-officedocument.spreadsheetml.',files={}
 let relationships=a=>'<Relationships xmlns="'+ns+'package/2006/relationships">'+a.map(([t,p],i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/'+t+'" Target="'+p+'"/>').join('')+'</Relationships>'
 files['_rels/.rels']=relationships([['officeDocument','xl/workbook.xml']])
@@ -22,8 +22,9 @@ files['xl/workbook.xml']='<workbook xmlns="'+sheet+'" xmlns:r="'+rel+'"><sheets>
 files['xl/_rels/workbook.xml.rels']=relationships([...tabs.map((_,i)=>['worksheet','worksheets/sheet'+(i+1)+'.xml']),['styles','styles.xml']])
 files['xl/styles.xml']='<styleSheet xmlns="'+sheet+'"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF12465A"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2">'+[0,1].map(i=>'<xf fontId="'+i+'" fillId="'+2*i+'" borderId="0" numFmtId="0" xfId="0" applyAlignment="1" applyFill="1" applyFont="1"><alignment vertical="center" wrapText="1"/></xf>').join('')+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
 tabs.forEach(([name,rows],i)=>{
- let widths=i?[18,64,22,32,42,20,18,38,19]:[28,60,24,24]
- files['xl/worksheets/sheet'+(i+1)+'.xml']='<worksheet xmlns="'+sheet+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols>'+widths.map((w,j)=>'<col min="'+(j+1)+'" max="'+(j+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+rows.map((row,k)=>'<row r="'+(k+1)+'" ht="'+(k?76:40)+'" customHeight="1">'+row.map((x,j)=>'<c r="'+String.fromCharCode(65+j)+(k+1)+'" t="inlineStr" s="'+(k?0:1)+'"><is><t xml:space="preserve">'+esc(x).replace(/[\x00-\x08\x0b-\x1f]/g,'')+'</t></is></c>').join('')+'</row>').join('')+'</sheetData>'+(i?'<autoFilter ref="A1:I'+rows.length+'"/>':'')+'<pageSetup orientation="landscape" fitToWidth="1"/></worksheet>'
+ let widths=options.numeric?rows[0].map((_,j)=>j===0?14:Math.min(35,Math.max(14,String(rows[0][j]).length+3))):i?[18,64,22,32,42,20,18,38,19]:[28,60,24,24]
+ const cell=j=>{let name='';for(j++;j;j=Math.floor((j-1)/26))name=String.fromCharCode(65+(j-1)%26)+name;return name}
+ files['xl/worksheets/sheet'+(i+1)+'.xml']='<worksheet xmlns="'+sheet+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols>'+widths.map((w,j)=>'<col min="'+(j+1)+'" max="'+(j+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+rows.map((row,k)=>'<row r="'+(k+1)+'" ht="'+(options.numeric?(k?32:44):(k?76:40))+'" customHeight="1">'+row.map((x,j)=>options.numeric&&typeof x==='number'&&Number.isFinite(x)?'<c r="'+cell(j)+(k+1)+'" s="0"><v>'+x+'</v></c>':'<c r="'+cell(j)+(k+1)+'" t="inlineStr" s="'+(k?0:1)+'"><is><t xml:space="preserve">'+esc(x).replace(/[\x00-\x08\x0b-\x1f]/g,'')+'</t></is></c>').join('')+'</row>').join('')+'</sheetData>'+(options.numeric?'<autoFilter ref="A1:'+cell(widths.length-1)+rows.length+'"/>':i?'<autoFilter ref="A1:I'+rows.length+'"/>':'')+'<pageSetup orientation="landscape" fitToWidth="1"/></worksheet>'
 })
 return archive(files)
 }
