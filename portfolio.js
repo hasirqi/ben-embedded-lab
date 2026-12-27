@@ -320,6 +320,8 @@ for(let [lineIndex,line] of text.split(/\r\n|\n|\r/).entries()){
 record(lineIndex+1,line,'line');if(/^\s*base\s+dec/i.test(line))bad('请导出 HEX|HEX で出力|Export base hex')
 if(/timestamps\s+relative/i.test(line))relative=true
 if(/Begin Triggerblock/i.test(line)&&events.length)bad('请按触发块拆分|トリガー別に分割|Split by trigger block')
+// Known ASC measurement marker is metadata; do not treat it as a lost log record.
+if(/^\s*\d+(?:\.\d+)?\s+Start of measurement\s*$/i.test(line))continue
 let remote=line.trim().match(/^\(([0-9]+(?:\.[0-9]+)?)\)\s+([\w.-]+)\s+([\da-f]{3,8})#R([0-8])?$/i)
 if(remote){let [,ts,channel,addr,dlc]=remote,n=parseInt(addr,16),ext=addr.length>3
  if(n>(ext?0x1fffffff:0x7ff)){ignore('candump RTR identifier');continue}
@@ -373,11 +375,16 @@ let q=i+h,t=Number(v.getBigUint64(i+24,true))*(v.getUint32(i+16,true)&1?0.01:0.0
 current.rawTime=String(v.getBigUint64(i+24,true));current.timeUnit=v.getUint32(i+16,true)&1?'10us':'ns'
 function payload(j,n,max){if(n>max||j+n>d.byteLength)bad();return data.subarray(q+j,q+j+n)}
 if([1,86,100,101].includes(z)){
-let f=z===101,n=f?u(2):z===100?u(14):u(3),id=l(4)
+let f=z===101,fd=z===100?!!(u(13)&1):f?!!(l(12)&0x1000):false,n=f?u(2):z===100?u(14):u(3),id=l(4)
 let channel='CAN'+(f?u(0):w(0)),addr=id&0x1fffffff,ext=!!(id>>>31),key=H(addr,3)+(ext?'x':''),direction=(f?u(34):u(2)&1)?'Tx':'Rx',meta={rawTime:String(v.getBigUint64(i+24,true)),unit:v.getUint32(i+16,true)&1?'10us':'ns'}
 if(addr>(ext?0x1fffffff:0x7ff)){ignore('BLF invalid identifier');continue}
-if(!f&&(u(2)&128)){put(t,channel,key,[],'',direction,{...meta,type:'RTR',dlc:n});continue}
-put(t,channel,key,payload(f?40:z===100?20:8,n,z>=100?64:8),'',direction,{...meta,type:z>=100?'FD':'DATA',declaredBytes:n,dlc:z===100?u(3):f?u(1):n})
+let dlc=f?u(1):u(3),expected=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64][dlc]:dlc
+if(f?!!(l(12)&0x10):!!(u(2)&128)){put(t,channel,key,[],'',direction,{...meta,type:'RTR',dlc,quality:fd||dlc>8?'DLC_MISMATCH':''});continue}
+let offset=f?40:z===100?20:8,available=f?Math.min(d.byteLength,(u(35)||end-i)-h)-offset:d.byteLength-offset
+// A truncated FD body or inconsistent DLC is evidence, never a valid frame.
+if(available<0||n>(fd?64:8)||!Number.isFinite(expected)||expected>(fd?64:8)){ignore('BLF invalid DLC/length');continue}
+let bytes=payload(offset,Math.min(n,available),fd?64:8)
+put(t,channel,key,bytes,'',direction,{...meta,type:fd?'FD':'DATA',declaredBytes:expected,dlc,quality:bytes.length!==expected||n!==expected?'DLC_MISMATCH':''})
 }else if([2,73,104].includes(z))put(t,'CAN'+(z===104?u(0):w(0)),'-',[],'CAN ERROR '+z,'',{rawTime:String(v.getBigUint64(i+24,true)),unit:v.getUint32(i+16,true)&1?'10us':'ns'})
 else if([11,57,12,60].includes(z)){
 let f=z>=57
