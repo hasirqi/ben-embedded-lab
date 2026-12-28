@@ -1163,6 +1163,7 @@ incidentOpen.textContent=tr('分析所选日志|選択ログを分析|Analyze se
 incidentNote.placeholder=tr('客户描述 / 故障现象（可选，本次会话）|申告症状（任意、このセッションのみ）|Reported symptom (optional, session only)')
 incidentNote.rows=2
 incidentPanel.append(E('h3',tr('故障包快速排查|故障パック一次切り分け|Incident quick triage')),E('p',tr('选择 ZIP 或同时选择日志和数据库。只在本地读取；其他文档列为未分析。不同日志独立分析，不自动合并时基。|ZIP またはログとDBを同時選択。端末内で処理し、その他資料は未解析。ログは個別解析し、時刻を自動結合しません。|Select a ZIP or log/database files together. Local-only reading; other documents are listed as not analyzed. Logs are analyzed separately; no automatic time alignment.')),E('small','ZIP ≤128 MiB · LOG ≤64 MiB · DB ≤8 MiB · ≤256 files · 300,000 events/log · 8192 ID groups'),incidentInput,incidentNote,incidentStatus,incidentManifest,incidentPick,incidentOpen,incidentMap)
+let v15Entry=E('a',tr('打开独立故障分析工作台 V15.0|独立故障解析ワークベンチ V15.0 を開く|Open Bus Diagnostics workbench V15.0'));v15Entry.href='bus-diagnostics.html';v15Entry.style.cssText='display:block;color:#51e6df;font-weight:700;margin:9px 0';incidentPanel.insertBefore(v15Entry,incidentPanel.children[0])
 dbPanel.before(incidentPanel)
 function resetIncident(){
  incidentState=null;incidentInput.value='';incidentPick.replaceChildren();incidentOpen.disabled=true;incidentStatus.textContent='';incidentManifest.replaceChildren();incidentMap.replaceChildren();incidentNote.value=''

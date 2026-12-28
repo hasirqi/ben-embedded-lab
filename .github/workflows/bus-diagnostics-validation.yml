@@ -11,6 +11,12 @@ on:
       - 'index.html'
       - 'offline.html'
       - 'tests/**'
+      - 'bus-diagnostics.html'
+      - 'workbench*.js'
+      - 'workbench.css'
+      - 'v15-v14-core.js'
+      - 'scripts/**'
+      - '.gitattributes'
       - '.github/workflows/bus-diagnostics-validation.yml'
   workflow_dispatch:
 permissions:
@@ -18,7 +24,7 @@ permissions:
 jobs:
   synthetic-reference-and-browser:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -61,3 +67,24 @@ jobs:
       - name: Independent V14 browser and offline qualification
         shell: pwsh
         run: python tests/browser-v14-review.py "$env:RUNNER_TEMP/ben-v14"
+
+      - name: V15 immutable parser and workbench regression
+        shell: pwsh
+        run: |
+          node scripts/generate-v15-core.cjs --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($script in @('workbench-core.js','workbench-worker.js','workbench.js')) {
+            node --check $script
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          node tests/v15-regression.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/v15-review-fixtures.py "$env:RUNNER_TEMP/ben-v15" --large
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/v15-independent-review.cjs . "$env:RUNNER_TEMP/ben-v15" "$env:RUNNER_TEMP/ben-golden"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/v15-review-workbook.py "$env:RUNNER_TEMP/ben-v15"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Independent V15 browser and local-only qualification
+        shell: pwsh
+        run: python tests/browser-v15-review.py "$env:RUNNER_TEMP/ben-v15"

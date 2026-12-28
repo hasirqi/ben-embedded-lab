@@ -1,3 +1,8 @@
 # Golden fixtures must remain byte-identical on every platform: SHA/CRC and
 # ZIP-vs-loose comparisons intentionally test original bytes, not normalized text.
 tests/fixtures/** -text
+# Generated worker source parity is byte-sensitive across Linux and Windows.
+portfolio.js text eol=lf
+report.js text eol=lf
+v15-v14-core.js text eol=lf
+scripts/generate-v15-core.cjs text eol=lf

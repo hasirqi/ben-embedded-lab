@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Bus Diagnostics Workbench V15.0</title><link rel="stylesheet" href="workbench.css?v=15.0.0"></head>
+<body>
+<header class="mast"><div><a class="back" href="index.html?tool=canoe#bench" data-text="返回 V14 工具|V14ツールへ戻る|Back to V14 tools"></a><h1>Bus Diagnostics <span>V15.0</span></h1><p data-text="汽车通信故障分析工作台|車載通信故障解析ワークベンチ|Automotive communication investigation workbench"></p></div><nav aria-label="Language"><button data-lang="zh">中文</button><button data-lang="ja">日本語</button><button data-lang="en">English</button></nav></header>
+<main>
+<div class="notice"><strong data-text="仅在本机处理 · 证据优先|端末内処理・根拠優先|Local processing · evidence first"></strong><p data-text="客户数据不上传。所有日志及分片都具有独立时基；线索不是根因或整车正常判定。|顧客データは送信しません。各ログ・分割片は独立した時刻基準。所見は根因・車両正常判定ではありません。|Customer data is never uploaded. Every capture/fragment has an independent timebase. Clues are not a root-cause or vehicle pass verdict."></p></div>
+<div id="status" role="status" aria-live="polite"></div>
+<div id="offlineNotice" hidden class="notice warning" data-text="本地 file:// 模式无法可靠启动 Worker。请在解压目录执行 python -m http.server 8765 --bind 127.0.0.1 后打开 http://localhost:8765/bus-diagnostics.html。不需要互联网。|file://ではWorkerを利用できません。展開先で python -m http.server 8765 --bind 127.0.0.1 を実行し http://localhost:8765/bus-diagnostics.html を開いてください。ネット不要です。|Worker is unavailable on file://. In the extracted folder run python -m http.server 8765 --bind 127.0.0.1 and open http://localhost:8765/bus-diagnostics.html. No Internet required."></div>
+<div class="actions top-actions">
+ <label class="file-label"><span data-text="导入故障包/日志/数据库/规则|パック・ログ・DB・ルール読込|Import incident files, logs, DBs and rules"></span><input id="input" type="file" multiple accept=".zip,.asc,.blf,.trc,.log,.txt,.dbc,.ldf,.json" aria-label="Incident files or ZIP archives"></label>
+ <button id="restart" data-text="重新载入已选文件|選択ファイル再読込|Restart selected files"></button>
+ <button id="scan" data-text="扫描所有日志|全ログをスキャン|Scan all captures"></button>
+ <button id="cancel" data-text="取消任务|処理を中止|Cancel task"></button>
+ <button id="clear" data-text="清空工作台|ワークベンチを消去|Clear workbench"></button>
+ <button id="export" class="primary" data-text="导出工作台 Excel|ワークベンチ Excel 出力|Export workbench Excel"></button>
+</div>
+<p class="muted" data-text="每个日志 ≤64 MiB / 300,000 帧；独立大 ASC ≤128 MiB（绝对 HEX、ASCII、单测量，200,000 原始行/片）。ZIP 单包 ≤128 MiB；总输入 ≤256 MiB。扫描全部仅做未分析日志的原始排查，保留已有有效结果；项目规则和 DB 需逐日志明确确认。|各ログ64 MiB/30万フレームまで。絶対HEX・ASCII・単一測定ASCは128 MiBまで分割（原行20万/片）。ZIP128 MiB、総入力256 MiB。全スキャンは未解析ログのみ。既存有効結果を保持。DB・ルールはログ別確認。|Each log ≤64 MiB / 300,000 events; loose absolute HEX ASCII single-measurement ASC ≤128 MiB (200,000 source lines per fragment). ZIP ≤128 MiB, total input ≤256 MiB. Scan all performs raw inspection of unanalysed captures; existing valid results remain. Confirm DB and rules per capture."></p>
+<section><h2 data-text="故障包清单|パック一覧|Package inventory"></h2><div id="manifest"></div></section>
+<section><h2 data-text="排查总览 · 独立日志|一次切り分け一覧・独立ログ|Triage overview · independent captures"></h2><div id="overview"></div></section>
+<div class="grid">
+<section><h2 data-text="选择并分析|選択・解析|Select and analyze"></h2><div class="actions">
+<label><span data-text="日志或分片|ログ・分割片|Capture"></span><select id="capture" aria-label="Capture"></select></label>
+<button id="inspect" data-text="检查所选日志|選択ログを確認|Inspect selected capture"></button>
+<button id="analyze" class="primary" data-text="分析所选日志|選択ログを解析|Analyze selected capture"></button>
+</div><div id="configure"></div></section>
+<section><h2 data-text="本次日志结果|選択ログの結果|Selected capture result"></h2><div id="detail"></div></section>
+</div>
+<section><h2 data-text="A / B 对比|A / B 比較|A / B comparison"></h2><p class="muted" data-text="明确配对 A/B 的通道、ID、方向与时间段。无自动绝对时间拼接。相同 DB SHA-256 且相同 ID/信号定义才允许信号差异；未观测不是零，不等于丢帧。|A/BのCH・ID・方向・区間を明示。絶対時刻は結合しません。同一DB SHA・ID・信号定義のみ信号差を表示。未観測はゼロや欠落確定ではありません。|Pair channels, IDs, directions and segments explicitly. No automatic absolute-time joining. Signal deltas require the same DB SHA and ID/signal definition. Unobserved is not zero or confirmed frame loss."></p><div id="compare"></div><div id="compareResult"></div></section>
+<section id="evidenceSection"><h2 data-text="证据定位 · 原始记录|エビデンス位置・原記録|Evidence location · source record"></h2><div id="context"></div></section>
+</main><footer>Ben Embedded Lab · Bus Diagnostics V15.0</footer>
+<script src="workbench.js?v=15.0.0"></script></body></html>
