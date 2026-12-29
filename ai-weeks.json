@@ -1,5 +1,40 @@
 [
   {
+    "date": "2026-12-29",
+    "start": "2026-12-28",
+    "accounts": [
+      2,
+      3,
+      5,
+      6,
+      8
+    ],
+    "zh": [
+      "从让 AI 开发工具，到要求 AI 对工程质量负责",
+      "客户发来故障包时，我想快速找到可疑原因，再用专业工具确认。怎样才能让 AI 做出的诊断工具不只是一个能运行的演示？",
+      "我把 Bus Diagnostics 的开发分成几个阶段，要求开发与独立审核分工，用虚构日志做回归验证，通过审核再发布。发现首页风格被改动后，我又明确了变更边界。",
+      "V14 和 V15 保留了各自的入口，V15 独立工作台已发布。本轮验证使用虚构数据，尚未用真实客户日志确认诊断准确性。",
+      "我不再只看 AI 做出了什么，也开始追问结论的依据、谁来复核，以及它有没有超出授权范围。能运行不等于可信。",
+      "拿到经授权使用的真实日志后，我要将初筛结果与专业工具逐项核对，记录误报、漏报和证据。每次发布前，也要确认原本不该改动的部分没有变化。"
+    ],
+    "ja": [
+      "AI にツールを作らせることから、品質にも責任を求めることへ",
+      "顧客から不具合調査用のデータ一式が届いたら、まず原因の候補を絞り、専門ツールで確認したい。AI が作る診断ツールを、単に動くデモで終わらせないにはどうすればよいか。",
+      "Bus Diagnostics の開発を段階に分け、開発と独立レビューの役割を分担させ、架空のログで回帰テストを行い、レビューを通過してから公開するよう求めた。ホームページのデザインが変更されたときには、変更の範囲も明確にした。",
+      "V14 と V15 の入口をそれぞれ残し、V15 の独立した分析ツールを公開した。今回は架空のデータで検証しており、実際の顧客ログによる診断精度の確認はまだ行っていない。",
+      "AI が何を作ったかだけでなく、判断の根拠は何か、誰がレビューするか、許可した範囲を超えていないかを問うようになった。動くことと信頼できることは違う。",
+      "使用許可のある実ログが得られたら、一次分析の結果を専門ツールと一つずつ照合し、誤検出、見逃し、根拠を記録したい。公開前には、変更対象外の箇所が変わっていないことも確認する。"
+    ],
+    "en": [
+      "From asking AI to build a tool to holding it accountable for engineering quality",
+      "When a customer sends a fault package, I want to narrow down possible causes quickly, then confirm them with a professional tool. How can I make sure an AI-built diagnostic tool is more than a working demo?",
+      "I divided Bus Diagnostics development into stages, assigned separate development and independent review roles, and required regression tests on synthetic logs and review before release. When the homepage design changed, I clarified the scope of permitted changes.",
+      "V14 and V15 retained separate entry points, and the standalone V15 workbench was released. This round used synthetic data; diagnostic accuracy has not yet been confirmed against real customer logs.",
+      "I no longer look only at what AI produces. I also ask what supports its conclusions, who reviews its work, and whether it has exceeded its authorized scope. Working is not the same as trustworthy.",
+      "When I have authorized real logs, I want to cross-check the triage results against a professional tool and document false positives, missed detections and evidence. Before each release, I also want to check that areas outside the requested scope remain unchanged."
+    ]
+  },
+  {
     "date": "2026-12-27",
     "start": "2026-12-25",
     "accounts": [
