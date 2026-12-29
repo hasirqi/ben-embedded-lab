@@ -58,6 +58,13 @@ function bench(box){
 const ui=document.createElement('div'),byteBox=box.querySelector('.byte')
 byteBox.before(ui)
 ui.innerHTML=`<style>
+#bench .busEntries{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 22px}
+#bench .busEntries a{display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:88px;padding:16px 20px;background:#0c1d2c;border:1px solid #39727e;border-radius:12px;color:var(--a);transition:border-color .15s,background .15s}
+#bench .busEntries a strong{font-size:clamp(18px,2vw,23px);line-height:1.3}
+#bench .busEntries a span{font-size:14px;color:#b9ccdc;line-height:1.5}
+#bench .busEntries a:hover,#bench .busEntries a:focus-visible{border-color:var(--a);background:#10283b}
+#bench .busEntries a:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+@media(max-width:580px){#bench .busEntries{grid-template-columns:1fr}#bench .busEntries a{min-height:76px;padding:14px 16px}}
 #bench .miniNav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}#bench .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px}
 #bench label{display:grid;align-content:end;gap:7px;font-size:14px;color:#c0d5e5}
 #bench output{display:block;white-space:pre-line;line-height:1.8;overflow-wrap:anywhere}
@@ -66,13 +73,17 @@ ui.innerHTML=`<style>
 #bench .strip{height:32px;position:relative;background:#26394b;margin:14px 0;border-radius:4px;overflow:hidden}
 #bench .strip i{position:absolute;top:0;bottom:0}
 #bench button:focus-visible{outline:2px solid white}
-</style><small>BEN / MINI LAB</small><div class="miniNav"></div>`
+</style><div class="busEntries">
+<a id="busV14" href="?tool=canoe#bench"><strong>Bus Diagnostics V14.0</strong><span>${tr('CANoe 日志分析|CANoe ログ解析|CANoe log analysis')}</span></a>
+<a id="busV15" href="bus-diagnostics.html"><strong>Bus Diagnostics V15.0</strong><span>${tr('独立故障分析工作台|独立故障解析ワークベンチ|Independent fault analysis workbench')}</span></a>
+</div><small>BEN / MINI LAB</small><div class="miniNav"></div>`
 ui.id='bench'
 const nav=ui.querySelector('.miniNav'),panes=[],buttons=[]
 function add(title,pane){
 let j=panes.length,b=document.createElement('button')
 b.textContent=tr(title);b.onclick=()=>select(j);nav.append(b);buttons.push(b);ui.append(pane);panes.push(pane)}
 let onTool;function select(j){activeTool=j;onTool?.(j);panes.forEach((p,i)=>{p.hidden=i!==j;buttons[i].setAttribute('aria-pressed',i===j)})}
+ui.querySelector('#busV14').onclick=e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();select(6)}
 add('位运算|ビット演算|Bits',byteBox)
 const check=(ok,msg)=>{if(!ok)throw Error(tr(msg))},fmt=x=>Number(x.toFixed(4)),hex=n=>'0x'+n.toString(16).toUpperCase().padStart(2,'0')
 function panel(title,hint,fields,calc){
@@ -1163,7 +1174,6 @@ incidentOpen.textContent=tr('分析所选日志|選択ログを分析|Analyze se
 incidentNote.placeholder=tr('客户描述 / 故障现象（可选，本次会话）|申告症状（任意、このセッションのみ）|Reported symptom (optional, session only)')
 incidentNote.rows=2
 incidentPanel.append(E('h3',tr('故障包快速排查|故障パック一次切り分け|Incident quick triage')),E('p',tr('选择 ZIP 或同时选择日志和数据库。只在本地读取；其他文档列为未分析。不同日志独立分析，不自动合并时基。|ZIP またはログとDBを同時選択。端末内で処理し、その他資料は未解析。ログは個別解析し、時刻を自動結合しません。|Select a ZIP or log/database files together. Local-only reading; other documents are listed as not analyzed. Logs are analyzed separately; no automatic time alignment.')),E('small','ZIP ≤128 MiB · LOG ≤64 MiB · DB ≤8 MiB · ≤256 files · 300,000 events/log · 8192 ID groups'),incidentInput,incidentNote,incidentStatus,incidentManifest,incidentPick,incidentOpen,incidentMap)
-let v15Entry=E('a',tr('打开独立故障分析工作台 V15.0|独立故障解析ワークベンチ V15.0 を開く|Open Bus Diagnostics workbench V15.0'));v15Entry.href='bus-diagnostics.html';v15Entry.style.cssText='display:block;color:#51e6df;font-weight:700;margin:9px 0';incidentPanel.insertBefore(v15Entry,incidentPanel.children[0])
 dbPanel.before(incidentPanel)
 function resetIncident(){
  incidentState=null;incidentInput.value='';incidentPick.replaceChildren();incidentOpen.disabled=true;incidentStatus.textContent='';incidentManifest.replaceChildren();incidentMap.replaceChildren();incidentNote.value=''

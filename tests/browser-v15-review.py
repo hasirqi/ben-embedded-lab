@@ -133,12 +133,42 @@ with tempfile.TemporaryDirectory() as td,sync_playwright() as pw:
         print('PASS cancel terminates Worker, drops old results and disables export')
     assert not errors,errors
     # Download site from existing home page. No private files embedded.
-    home=b.new_page(accept_downloads=True)
-    home.goto(url+'/?tool=canoe#bench',wait_until='networkidle')
+    home=b.new_page(accept_downloads=True,viewport={'width':1440,'height':1000})
+    home.goto(url+'/#toolbox',wait_until='networkidle')
+    # Both versions must be prominently placed INSIDE toolbox; the hero is unchanged.
+    expect(home.locator('.hero + #portfolio')).to_have_count(1)
+    expect(home.locator('#toolbox #busV14')).to_be_visible()
+    expect(home.locator('#toolbox #busV15')).to_be_visible()
+    expect(home.locator('a[href="bus-diagnostics.html"]')).to_have_count(1)
+    for button in ['#busV14','#busV15']:
+        assert home.locator(button).bounding_box()['height']>=76
+    assert abs(home.locator('#busV14').bounding_box()['y']-home.locator('#busV15').bounding_box()['y'])<2
+    expect(home.locator('#busV14')).to_contain_text('CANoe 日志分析')
+    expect(home.locator('#busV15')).to_contain_text('独立故障分析工作台')
+    # V14 opens the existing tab in place, with its controls and without navigation.
+    before=home.url
+    home.locator('#busV14').click()
+    expect(home.get_by_role('button',name='CANoe 日志',exact=True)).to_have_attribute('aria-pressed','true')
+    expect(home.get_by_text('故障包快速排查',exact=True)).to_be_visible()
+    assert home.url==before
+    home.get_by_role('button',name='日本語',exact=True).click()
+    expect(home.locator('#busV14')).to_contain_text('CANoe ログ解析')
+    expect(home.locator('#busV15')).to_contain_text('独立故障解析ワークベンチ')
+    home.get_by_role('button',name='English',exact=True).click()
+    expect(home.locator('#busV14')).to_contain_text('CANoe log analysis')
+    expect(home.locator('#busV15')).to_contain_text('Independent fault analysis workbench')
+    # At phone width, stack both links; neither can be clipped.
+    home.set_viewport_size({'width':390,'height':844})
+    a=home.locator('#busV14').bounding_box();c=home.locator('#busV15').bounding_box()
+    assert c['y']>=a['y']+a['height'] and a['x']>=0 and c['x']+c['width']<=390
+    home.set_viewport_size({'width':1440,'height':1000})
+    home.locator('#busV15').click()
+    expect(home).to_have_url(re.compile(r'/bus-diagnostics\.html$'))
+    idle(home)
+    home.go_back(wait_until='networkidle')
     if home.get_by_role('button',name='日本語',exact=True).count():home.get_by_role('button',name='日本語',exact=True).click()
     if home.get_by_role('button',name='English',exact=True).count():home.get_by_role('button',name='English',exact=True).click()
-    # Existing tool navigation should contain direct V15 workbench link.
-    link=home.locator('a[href*="bus-diagnostics.html"]:visible').first;expect(link).to_be_visible()
+    print('PASS toolbox-only large V14/V15 entries, original hero structure, three languages, desktop/mobile layout and both navigation paths')
     with home.expect_download() as d:home.get_by_role('button',name='Download offline site',exact=True).click()
     siteZip=tmp/'site.zip';d.value.save_as(siteZip);site=tmp/'site'
     with zipfile.ZipFile(siteZip) as z:
