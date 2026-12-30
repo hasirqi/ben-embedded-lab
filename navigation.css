@@ -1,0 +1,51 @@
+/* Keep the existing canvas, hero and type scale. */
+header{position:relative;z-index:4}
+header nav{gap:clamp(16px,2.1vw,34px)}
+header nav>a{white-space:nowrap}
+#directoryToggle{display:grid;place-items:center;border:0;padding:8px;min-width:42px;min-height:42px}
+#directoryToggle[aria-expanded=true],#directory>a{color:var(--a)}
+#directory{position:absolute;top:100%;inset-inline:0;background:#0a1928;border:1px solid #305066;border-radius:0 0 10px 10px;box-shadow:0 20px 38px #020b16a6;max-height:calc(100vh - 94px);max-height:calc(100dvh - 94px);overflow:auto;overscroll-behavior:contain;padding:24px;line-height:1.4}
+#directory:not([hidden]){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:18px}
+#directory strong{color:var(--a);display:block;padding-bottom:12px;border-bottom:1px solid #294255;margin-bottom:6px}
+#directory a{display:flex;align-items:center;padding:7px 0;min-height:38px;font-size:15px;overflow-wrap:anywhere}
+#directory>a{grid-column:1/-1;border-top:1px solid #294255;padding:14px 0 0}
+#portfolio .jump a:last-child{color:var(--a)}
+#portfolio .jump a:last-child:before,#directory>a:before{content:"";width:16px;height:16px;display:inline-block;margin-right:8px;vertical-align:-2px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='m12 12 6 6'/%3E%3C/svg%3E") center/contain no-repeat}
+:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+#toolbox #bench .miniNav{display:grid;gap:10px}
+#bench .toolGroup{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#bench .toolGroup b{color:#a9c3d4;font-size:14px;width:9em}
+#bench .toolGroup div{display:flex;flex:1;flex-wrap:wrap;gap:8px;min-width:0}
+#portfolio #resources{margin-top:36px;padding-top:26px;border-top:1px solid #294152}
+#moreResources{margin-top:18px;color:var(--a)}
+#toolbox .rack .row{gap:10px}
+#portfolio .jump,#notes details,#bench,#resources,#weekly,#archive,#lab,#about,#panel .box{scroll-margin-top:14px}
+@media(max-width:1080px){
+ #directory:not([hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
+ #portfolio .jump{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px;padding:9px 0}
+ #portfolio .jump a{display:flex;align-items:center;min-height:44px}
+}
+@media(max-width:940px){
+ header nav>a{display:none}
+ header nav{gap:10px}
+ #lang,#directoryToggle,#directory a,#bench button,#toolbox .bar button{min-height:44px}
+ #directory{padding:15px}
+ #directory:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+ #bench .toolGroup{display:block}
+ #bench .toolGroup b{display:block;margin:8px 0}
+}
+@media(max-width:680px){
+ #portfolio .jump{grid-template-columns:repeat(2,minmax(0,1fr));font-size:15px}
+ #directory{width:110%;left:50%;transform:translateX(-50%)}
+ #directory a{font-size:14px}
+ #portfolio .skills>div,.intro h1,#panorama,#panel,#map,#bench{overflow-wrap:anywhere}
+ #portfolio .trio>*,#portfolio .split>*,#toolbox .bits button,#lab>*{min-width:0}
+ #portfolio .split{gap:18px}
+ #portfolio .aiLinks a{padding:10px 0}
+ #lab input[type=range]{min-height:32px}
+}
+@media(max-width:380px){
+ .intro h1{font-size:clamp(35px,11vw,42px)}
+ #directory:not([hidden]){gap:12px}
+ #portfolio .jump{font-size:14px}
+}

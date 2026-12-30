@@ -51,8 +51,13 @@ const domains=["www.planttext.com","plantuml.com","mermaid.live","www.drawio.com
 domains.push(...["chatgpt.com","notebooklm.google.com","www.deepl.com/en/write","learn.microsoft.com/en-us/power-query/combine-files-overview","www.libreoffice.org/discover/calc/","pdfsam.org/pdfsam-basic","tools.pdf24.org/en/ocr-pdf","youglish.com","www.merriam-webster.com/dictionary/align","www.irodori.jpf.go.jp","www.gavo.t.u-tokyo.ac.jp/ojad","tenki.jp","transit.yahoo.co.jp","kakaku.com"])
 let pins=new Set(),cat=0,query='',byte=128
 try{pins=new Set(JSON.parse(localStorage.benPins||'[]'))}catch{}
-let activeTool=({canoe:6,can:7,layout:8,trace:9,excel:10,database:11})[new URLSearchParams(location.search).get('tool')]
-if(!Number.isInteger(activeTool))activeTool=0
+const toolKeys=['bits','lin','endian','pwm','price','leave','canoe','can','layout','trace','excel','database']
+let activeTool=Math.max(0,toolKeys.indexOf(new URLSearchParams(location.search).get('tool')))
+let showAllResources=false,restoreTool
+window.addEventListener('popstate',()=>{
+ const tool=toolKeys.indexOf(new URLSearchParams(location.search).get('tool'))
+ if(tool>=0&&tool!==activeTool)restoreTool?.(tool)
+})
 const drafts=[]
 function bench(box){
 const ui=document.createElement('div'),byteBox=box.querySelector('.byte')
@@ -74,15 +79,22 @@ ui.innerHTML=`<style>
 #bench .strip i{position:absolute;top:0;bottom:0}
 #bench button:focus-visible{outline:2px solid white}
 </style><div class="busEntries">
-<a id="busV14" href="?tool=canoe#bench"><strong>Bus Diagnostics V14.0</strong><span>${tr('CANoe 日志分析|CANoe ログ解析|CANoe log analysis')}</span></a>
-<a id="busV15" href="bus-diagnostics.html"><strong>Bus Diagnostics V15.0</strong><span>${tr('独立故障分析工作台|独立故障解析ワークベンチ|Independent fault analysis workbench')}</span></a>
+<a id="busV14" href="?tool=canoe&lang=${document.documentElement.lang}#bench"><strong>Bus Diagnostics V14.0</strong><span>${tr('CANoe 日志分析|CANoe ログ解析|CANoe log analysis')}</span></a>
+<a id="busV15" href="bus-diagnostics.html?lang=${document.documentElement.lang}"><strong>Bus Diagnostics V15.0</strong><span>${tr('独立故障分析工作台|独立故障解析ワークベンチ|Independent fault analysis workbench')}</span></a>
 </div><small>BEN / MINI LAB</small><div class="miniNav"></div>`
 ui.id='bench'
 const nav=ui.querySelector('.miniNav'),panes=[],buttons=[]
 function add(title,pane){
 let j=panes.length,b=document.createElement('button')
-b.textContent=tr(title);b.onclick=()=>select(j);nav.append(b);buttons.push(b);ui.append(pane);panes.push(pane)}
-let onTool;function select(j){activeTool=j;onTool?.(j);panes.forEach((p,i)=>{p.hidden=i!==j;buttons[i].setAttribute('aria-pressed',i===j)})}
+b.dataset.tool=toolKeys[j];b.textContent=tr(title);b.onclick=()=>select(j);nav.append(b);buttons.push(b);ui.append(pane);panes.push(pane)}
+let onTool;function select(j,remember=true){
+if(remember){
+ const dest=new URL(location.href)
+ dest.searchParams.set('tool',toolKeys[j])
+ dest.hash='bench'
+ try{history.replaceState(null,'',dest.href)}catch{} // file previews may block query changes
+}
+activeTool=j;onTool?.(j);panes.forEach((p,i)=>{p.hidden=i!==j;buttons[i].setAttribute('aria-pressed',i===j)})}
 ui.querySelector('#busV14').onclick=e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();select(6)}
 add('位运算|ビット演算|Bits',byteBox)
 const check=(ok,msg)=>{if(!ok)throw Error(tr(msg))},fmt=x=>Number(x.toFixed(4)),hex=n=>'0x'+n.toString(16).toUpperCase().padStart(2,'0')
@@ -1907,7 +1919,25 @@ updateExplorer()
 extras()
 
 
-select(activeTool)
+// Group the original controls without recreating panes, input state or handlers.
+const categories=[
+ ['汽车通信|車載通信|Vehicle networks',[6,7,1,11]],
+ ['嵌入式开发|組込み開発|Embedded',[0,2,3,8]],
+ ['工程效率|業務効率化|Productivity',[9,10]],
+ ['日常生活|暮らし|Everyday',[4,5]]
+]
+for(const [title,indices] of categories){
+ const row=document.createElement('div'),label=document.createElement('b'),slots=document.createElement('div')
+ row.className='toolGroup'
+ label.textContent=tr(title)
+ row.setAttribute('role','group')
+ row.setAttribute('aria-label',label.textContent)
+ slots.append(...indices.map(i=>buttons[i]))
+ row.append(label,slots)
+ nav.append(row)
+}
+restoreTool=j=>select(j,false)
+restoreTool(activeTool)
 }
 function toolbox(){
 const box=el('toolbox'), groups=['全部|すべて|All','画图与时序|図と波形|Diagrams','读代码|コード解析|Code','总线与抓包|通信解析|Traces','版本与差异|差分管理|Changes','AI 效率|AI 活用|AI','Excel 与表格|Excel と表計算|Excel','PDF|PDF|PDF','英语|英語|English','日语|日本語|Japanese','日本生活|暮らし|Daily life','★ 常用|★ お気に入り|★ Pinned']
@@ -1923,8 +1953,9 @@ box.insertAdjacentHTML('beforeend',`<style>
 #toolbox .bits span{display:block;font:12px monospace;margin-bottom:6px}
 #toolbox output{color:var(--a);font:16px monospace}
 </style><div class="byte"><small>UINT8 / BIT MASK</small><h3>${tr('点击翻转每一位|クリックでビット反転|Click to toggle bits')}</h3><div class="bits"></div><output></output></div>
+<h3 id="resources">${tr('外部资源|外部ツール|External tools')} · 26</h3>
 <p>${tr('点星号把工具置顶，保存在当前浏览器。在线工具只用公开示例，项目资料留在本地。|星で先頭に固定し、このブラウザに保存。オンラインでは公開例のみを使い、案件資料はローカルで扱います。|Star a tool to pin it in this browser. Use public examples online and keep project data local.')}</p>
-<input type="search" aria-label="Tool search" placeholder="${tr('搜索下方 26 款外部工具|下の外部ツール26件を検索|Search 26 external tools below')} · PWM, Excel, OCR"><div class="bar"></div><div class="rack"></div><p class="empty"></p>`)
+<input type="search" aria-label="Tool search" placeholder="${tr('搜索下方 26 款外部工具|下の外部ツール26件を検索|Search 26 external tools below')} · PWM, Excel, OCR"><div class="bar"></div><div class="rack" id="resourceList"></div><button id="moreResources" aria-controls="resourceList"></button><p class="empty"></p>`)
 const get=s=>box.querySelector(s)
 function bits(){
 get('output').textContent='0x'+byte.toString(16).toUpperCase().padStart(2,'0')+' = '+byte+'   ·   (x & 0x80) == 0x80 → '+!!(byte&128)
@@ -1937,10 +1968,16 @@ a.innerHTML=`<small>${String(g).padStart(2,"0")} / ${tr(groups[g])}</small><div 
 get('.rack').append(a)
 a.querySelector('button').onclick=()=>{pins.has(name)?pins.delete(name):pins.add(name);try{localStorage.benPins=JSON.stringify([...pins])}catch{}filter()}
 return a})
+const more=get('#moreResources')
+more.onclick=()=>{showAllResources=!showAllResources;filter();if(!showAllResources)el('resources').scrollIntoView()}
 function filter(){
-let count=0
+const browsing=cat===0&&!query.trim()
+more.hidden=!browsing||pins.size>=cards.length
+more.setAttribute('aria-expanded',showAllResources)
+more.textContent=tr(showAllResources?'收起资源列表|リストを閉じる|Show fewer tools':'查看全部 26 项|全26件を表示|Show all 26 tools')
+let count=0,slots=Math.max(0,6-cards.filter((_,i)=>pins.has(kit[i][1])).length)
 cards.forEach((a,i)=>{let [g,n,d]=kit[i],p=pins.has(n),b=a.querySelector('button');b.textContent=p?'★':'☆';b.setAttribute('aria-pressed',p);a.style.order=p?-1:0
-a.hidden=!(cat===0||cat===g||cat===groups.length-1&&p)||!(n+' '+d+' '+steps[i]+' '+groups[g]).toLowerCase().includes(query.trim().toLowerCase());if(!a.hidden)count++})
+a.hidden=!(cat===0||cat===g||cat===groups.length-1&&p)||!(n+' '+d+' '+steps[i]+' '+groups[g]).toLowerCase().includes(query.trim().toLowerCase());if(browsing&&!showAllResources&&!p&&slots--<=0)a.hidden=true;if(!a.hidden)count++})
 get('.bar').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',cat===i))
 get('.empty').textContent=count?'':tr('没有匹配项，试试全部或清空搜索。|該当なし。すべてを選ぶか検索をクリアしてください。|No matches. Try All or clear the search.') }
 groups.forEach((s,i)=>{let b=document.createElement('button');b.textContent=tr(s);b.onclick=()=>{cat=i;filter()};get('.bar').append(b)})
@@ -1948,7 +1985,7 @@ input.oninput=()=>{query=input.value;filter()};filter();bench(box)
 }
 function build(){
 const expanded=[...root.querySelectorAll('details[open]')].map(x=>x.id)
-root.innerHTML='<div class="jump">'+[['journey','职业旅程|歩み|Journey'],['work','工程案例|事例|Cases'],['results','成果|実績|Work'],['expertise','技术版图|技術分野|Skills'],['toolbox','工具箱|道具箱|Toolbox'],['growth','成长与生活|学びと生活|Growth'],['ai','我与 AI|AI と私|AI journal'],['map','技术手册|技術資料|Handbook']].map(x=>link(...x)).join('')+'</div>'+
+root.innerHTML='<div class="jump"></div>'+
 block('journey','BEN / ENGINEERING IN JAPAN','从打印设备到汽车热管理|プリンターから車両熱制御へ|From printers to vehicle thermal control','<p class="opening">'+tr('我喜欢把软件里的一个变量，一直追到机器上能观察到的变化。做汽车软件以后，我也开始反过来追问：这次变化，真的符合最初那条需求吗？|ソフトウェアの変数を、機械の動きとして見えるところまで追うのが好きです。車載開発では、逆にその動きが元の要求を満たすかも考えるようになりました。|I like following a variable all the way to a change I can observe in a machine. Working in automotive software taught me to trace the path back, too. Does that change meet the original requirement?')+'</p><div class="years">'+historyRows.map(([year,h,p])=>'<div><time>'+year+'</time><h3>'+tr(h)+'</h3><p>'+tr(p)+'</p></div>').join('')+'</div>')+
 block('work','FIELD NOTES / SELECTED CASES','我怎样排查问题|問題をどう切り分けるか|How I investigate a problem','<p>'+tr('以下是我做过的工作和从中总结的方法。示意图与数值均用于讲解，已省略项目和客户细节。|担当した仕事と、そこから学んだ手順です。図と数値は説明用で、案件や顧客の詳細は省いています。|These accounts describe my work and the methods I took away from it. Diagrams and numbers are illustrative. Client and project details are omitted.')+'</p><div class="trio">'+cases.map(([k,h,p,q,r,l,id],i)=>'<div class="story">'+tag(k)+'<h3>'+tr(h)+'</h3>'+chart(i)+'<div class="legend">'+tr(r)+'</div><p>'+tr(p)+'</p><details id="case'+i+'" data-index="'+k+'"><summary>'+tr('展开思路|考え方を読む|Read the reasoning')+'</summary><p>'+tr(q)+'</p></details>'+link(id,l)+'</div>').join('')+'</div>')+
 block('results','CONTRIBUTIONS / PORTFOLIO','项目经历与个人作品|プロジェクト経験と個人制作|Project experience and personal work','<div class="split"><div><h3>'+tr('团队项目 · Automotive SPICE|チームでの経験 · Automotive SPICE|Team project · Automotive SPICE')+'</h3><p>'+tr('我曾参与一个在评估范围内达到 CL2 的项目。后来，我在中日团队推进流程实践时，参与设计评审和技术支持，帮助同事梳理需求、设计与测试证据之间的关系。|評価対象の範囲で CL2 を達成したプロジェクトに参加しました。その後、日中チームで設計レビューと技術支援に携わり、要求、設計、試験証拠の関係を整理しました。|I contributed to a project that achieved CL2 within its assessed scope. Later I supported teams in Japan and China through design reviews and technical discussions about how requirements, designs and test evidence fit together.')+'</p></div><div><h3>'+tr('个人作品 · 可交互的工程手册|個人制作 · 触って学ぶ技術資料|Personal work · An interactive handbook')+'</h3><p>'+tr('我把评审中反复出现的问题整理成三语手册，并借助 AI 制作了可操作的实验。你可以自己移动采样点，或试着找出覆盖率报告遗漏的错误。|レビューで繰り返し出会う疑問を三言語でまとめ、AI と一緒に実験を作りました。取得点を動かしたり、網羅率だけでは見えない誤りを探したりできます。|I turned recurring review questions into a trilingual handbook and built interactive demonstrations with AI assistance. Move a sampling instant or expose an error that a coverage report can miss.')+'</p>'+link('map','ASPICE V 模型|ASPICE V モデル|ASPICE V-model')+'　'+link('coverage','覆盖率实验|網羅率実験|Coverage lab')+'</div></div>')+
@@ -1965,9 +2002,6 @@ block('ai','AFTER HOURS / AI JOURNAL','我与 AI 一起成长|AI と一緒に学
 toolbox();expanded.forEach(id=>{if(el(id))el(id).open=true})
 }
 document.querySelectorAll('#notes details').forEach((x,i)=>x.id='note'+i)
-root.onclick=e=>{let a=e.target.closest('a');if(!a)return
-if(a.hash==='#note1')el('note1').open=true
-if(a.hash==='#coverage'){e.preventDefault();el('desk').querySelector('[data-act="v1"]').click();el('panel').querySelector('[data-act="pat0"]').closest('.box').scrollIntoView()}}
 el('lang').addEventListener('click',build);build()
 })()
 

@@ -87,6 +87,9 @@ const add=(v,label,cmd)=>{if(q&&v.toLowerCase().includes(q))a.push(B(esc(label).
 for(let i of stages){let name='SWE.'+(i+1)+' '+D(i)[0];add(name+JSON.stringify([data[i],guide[i],info[i].map(k=>terms[k])]),name,'s'+i);for(let r of rows(i))add(r.id+' '+r.v,r.id+' · '+r.v.slice(0,68),'r'+r.key);add(guide[i].join(' '),G(i)[4],'q'+i)}
 terms.forEach((x,i)=>add(x.join(' '),x[0]+' · '+x[jp+1],'t'+i))
 document.querySelectorAll('#notes details,#lab,#about,.hero').forEach((x,i)=>add(x.textContent,x.querySelector('summary,h2,h1').textContent,'a'+i))
+document.querySelectorAll('#bench .miniNav button').forEach(b=>add(b.textContent,b.textContent,'tool:'+b.dataset.tool))
+add('Bus Diagnostics V14 V14.0 CANoe','Bus Diagnostics V14','tool:canoe')
+add('Bus Diagnostics V15 V15.0','Bus Diagnostics V15','tool:workbench')
 add(journal(),'Ben · '+tr(buttons[4]),'v4')
 add(levels()+' CL1 CL2 CL3','CL1–3 · PA','s0')
 add(diagram()+coverage()+' UT-01 ST-01','UT-01 / ST-01 · '+tr(buttons[1]),'v1')
@@ -124,10 +127,25 @@ nav();let p=el('panel');p.hidden=stage<0
 p.innerHTML=stage<0?'':bar('<h2>'+(view?tr(buttons[view]):'SWE.'+(stage+1)+' · '+D(stage)[0])+'</h2>'+B('收起|閉じる|Close','close'))+(view?'':bar(stages.map(k=>B('SWE.'+(k+1),'s'+k,k===stage)).join('')+B('图解|図解|Diagrams','v1')))+[review,diagram,()=>box('ASPICE · '+tr(buttons[2]),terms.map((x,i)=>'<p id="t'+i+'">'+term(i)+'</p>').join('')),quiz,journal,issues][view]()+bar(B('返回 V 模型|V モデルに戻る|Back to map','close'))
 count();if(scroll)(stage<0?el('map'):p).scrollIntoView()
 }
-function url(){history.replaceState(null,'','?lang='+document.documentElement.lang+(stage<0?'#map':'#SWE.'+(stage+1)))}
+function updateLocation(hash){
+ const dest=new URL(location.href)
+ dest.searchParams.set('lang',document.documentElement.lang)
+ dest.hash=hash
+ try{history.replaceState(null,'',dest.href)}catch{history.replaceState(null,'',hash||'#')}
+}
+function url(){
+ updateLocation(stage<0?'#map':view===1&&location.hash==='#coverage'?'#coverage':'#SWE.'+(stage+1))
+}
 function action(e){
 let c=e.target.closest('[data-act]')?.dataset.act;if(!c)return
 let k=+c.slice(1),target='',scroll=true
+if(c.startsWith('tool:')){
+ const key=c.slice(5)
+ if(key==='workbench'){el('busV15').scrollIntoView({block:'center'});el('busV15').focus();return}
+ el('bench').querySelector('[data-tool="'+key+'"]').click()
+ el('bench').scrollIntoView()
+ return
+}
 if(c.startsWith('p:')){let x=el(c.slice(2));if(x.tagName==='DETAILS')x.open=true;x.scrollIntoView();return}
 if(c==='excel'||c==='pdf')return report(c)
 if(c==='close'){stage=-1;view=0}
@@ -139,7 +157,9 @@ else if(c.startsWith('pat')){pattern=+c.slice(3);samples=new Set(pattern===5?['0
 else if(c.startsWith('test')){let v=(pattern===5?['00','01','10','11']:[799,800,801])[+c.slice(4)];if(samples.has(v))samples.delete(v);else samples.add(v);scroll=false}
 else if(c.startsWith('raw')){raw=+c.slice(3);scroll=false}
 else if(c==='gt'||c==='ge'){bug=c==='gt';scroll=false}
-else if(c[0]==='a'){let x=document.querySelectorAll('#notes details,#lab,#about,.hero')[k];if(k<3)x.open=true;x.scrollIntoView();return}
+else if(c[0]==='a'){let x=document.querySelectorAll('#notes details,#lab,#about,.hero')[k];if(x.tagName==='DETAILS')x.open=true
+ if(x.id)updateLocation('#'+x.id)
+ x.scrollIntoView();return}
 else if(c[0]==='v'){view=k;filter=0;stage=Math.max(0,stage);if(k===3)question=stage}
 else if(c[0]==='s'){stage=k;view=0;filter=0}
 else if(c[0]==='q'){question=stage=k;view=3}
@@ -157,9 +177,11 @@ else if(f){let [r,k]=f.split(':');if(k){(run()[r]??={})[k]=x.value;if(k==='s')x.
 else return
 save();count()
 }
-document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){e.preventDefault();el('finder').focus()}})
-el('lang').addEventListener('click',()=>{history.replaceState(null,'','?lang='+document.documentElement.lang+location.hash);render()})
-function route(){let m=location.hash.match(/^#SWE\.([1-6])$/);if(m){stage=+m[1]-1;view=0}render(!!m)}
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){e.preventDefault();if(document.body.classList.contains('reading'))el('focusAI').click();el('finder').focus()}})
+el('lang').addEventListener('click',()=>{updateLocation(location.hash);render()})
+function route(){let m=location.hash.match(/^#SWE\.([1-6])$/);if(m){stage=+m[1]-1;view=0;filter=0}
+ else if(location.hash==='#coverage'){stage=3;view=1}
+ render(!!m)}
 window.addEventListener('hashchange',route)
 function issues(){
 const a=all().filter(r=>!valid(r)),groups=[a.filter(r=>+record(r).s>0),a.filter(r=>!+record(r).s)]

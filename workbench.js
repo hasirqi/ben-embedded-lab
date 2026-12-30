@@ -3,7 +3,8 @@
 ;(()=>{
 'use strict'
 const $=id=>document.getElementById(id),L={zh:0,ja:1,en:2}
-let alertText='',lang='zh',worker=null,ready=false,seq=0,active=null,cancelled=false,files=[],catalog=null,selected='',ctx=null
+const requestedLanguage=new URLSearchParams(location.search).get('lang')
+let alertText='',lang=Object.hasOwn(L,requestedLanguage)?requestedLanguage:'zh',worker=null,ready=false,seq=0,active=null,cancelled=false,files=[],catalog=null,selected='',ctx=null
 const inspections=new Map(),results=new Map(),drafts=new Map()
 let compareState={a:{captureId:'',bus:'',id:'',dir:null,segment:null,signal:''},b:{captureId:'',bus:'',id:'',dir:null,segment:null,signal:''},mode:'independent',anchorA:'',anchorB:'',durationMs:''},comparison=null
 const tr=s=>String(s).split('|')[L[lang]]??String(s).split('|').at(-1)
@@ -231,6 +232,7 @@ function renderContext(){
  }draw()
 }
 function render(){
+ document.querySelector('.back').href='index.html?tool=canoe&lang='+lang+'#bench'
  document.documentElement.lang=lang==='zh'?'zh-CN':lang
  document.querySelectorAll('[data-text]').forEach(e=>e.textContent=tr(e.dataset.text));document.querySelectorAll('[data-lang]').forEach(e=>e.setAttribute('aria-pressed',String(e.dataset.lang===lang)))
  let q=$('capture');q.replaceChildren();for(let c of catalog?.captures||[]){let o=E('option',c.path);o.value=c.id;q.append(o)}q.value=selected
@@ -241,6 +243,10 @@ $('input').onchange=()=>{files=Array.from($('input').files);startCatalog()}
 $('restart').onclick=startCatalog;$('capture').onchange=()=>selectCapture($('capture').value);$('inspect').onclick=inspect;$('analyze').onclick=analyze
 $('scan').onclick=()=>send('scan',{exclude:[...drafts].filter(([id,d])=>d.changed&&!results.has(id)).map(([id])=>id)},r=>{if(catalog)catalog.manifest=r.manifest;if(r.skippedDrafts.length){for(let id of r.skippedDrafts){let x=catalog.manifest.find(m=>m.id===id);if(x)x.status='PROJECT_DRAFT_NOT_APPLIED'}alertText=tr('已保留未应用的项目草稿，未自动扫描：|未適用プロジェクト下書きを保持・自動スキャンなし：|Unapplied project drafts preserved and not auto-scanned: ')+r.skippedDrafts.length}if(r.failed.length)alertText=(alertText?alertText+' · ':'')+tr('部分日志拒绝，详见清单|一部ログ拒否、一覧参照|Some captures rejected; see manifest')})
 $('cancel').onclick=cancel;$('clear').onclick=clear;$('export').onclick=()=>send('export',{},blob=>{let a=E('a');a.href=URL.createObjectURL(blob);a.download='Ben-V15-workbench.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);msg('Excel 已生成|Excel作成完了|Excel report created')})
-document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{lang=b.dataset.lang;render()})
+document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{lang=b.dataset.lang
+ const dest=new URL(location.href)
+ dest.searchParams.set('lang',lang)
+ try{history.replaceState(null,'',dest.href)}catch{} // file previews may block query changes
+ render()})
 boot()
 })()
