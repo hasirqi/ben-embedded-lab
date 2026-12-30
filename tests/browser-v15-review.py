@@ -1,5 +1,5 @@
 """Independent V15 browser qualification, including actual 70 MiB Worker input."""
-import os,sys,json,zipfile,tempfile,threading,importlib.util,re
+import os,sys,json,zipfile,tempfile,threading,importlib.util
 from pathlib import Path
 from functools import partial
 from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
@@ -139,22 +139,34 @@ with tempfile.TemporaryDirectory() as td,sync_playwright() as pw:
     expect(home.locator('.hero + #portfolio')).to_have_count(1)
     expect(home.locator('#toolbox #busV14')).to_be_visible()
     expect(home.locator('#toolbox #busV15')).to_be_visible()
-    expect(home.locator('a[href="bus-diagnostics.html"]')).to_have_count(1)
+    # Phase 1 has one toolbox entry and one shortcut inside the collapsed directory.
+    def check_destinations(lang):
+        dest='bus-diagnostics.html?lang='+lang
+        expect(home.locator('#toolbox #busV15')).to_have_attribute('href',dest)
+        expect(home.locator('#directory a[href="'+dest+'"]')).to_have_count(1)
+        expect(home.locator('a[href^="bus-diagnostics.html"]')).to_have_count(2)
+        log_dest='?tool=canoe&lang='+lang+'#bench'
+        expect(home.locator('#busV14')).to_have_attribute('href',log_dest)
+        expect(home.locator('#directory a[data-open-log]')).to_have_attribute('href',log_dest)
+    check_destinations('zh')
     for button in ['#busV14','#busV15']:
         assert home.locator(button).bounding_box()['height']>=76
     assert abs(home.locator('#busV14').bounding_box()['y']-home.locator('#busV15').bounding_box()['y'])<2
     expect(home.locator('#busV14')).to_contain_text('CANoe 日志分析')
     expect(home.locator('#busV15')).to_contain_text('独立故障分析工作台')
     # V14 opens the existing tab in place, with its controls and without navigation.
-    before=home.url
+    before=home.locator("#bench").element_handle()
     home.locator('#busV14').click()
     expect(home.get_by_role('button',name='CANoe 日志',exact=True)).to_have_attribute('aria-pressed','true')
     expect(home.get_by_text('故障包快速排查',exact=True)).to_be_visible()
-    assert home.url==before
+    expect(home).to_have_url(url+'/?tool=canoe#bench')
+    assert before.evaluate("node => node === document.getElementById('bench')")
     home.get_by_role('button',name='日本語',exact=True).click()
+    check_destinations('ja')
     expect(home.locator('#busV14')).to_contain_text('CANoe ログ解析')
     expect(home.locator('#busV15')).to_contain_text('独立故障解析ワークベンチ')
     home.get_by_role('button',name='English',exact=True).click()
+    check_destinations('en')
     expect(home.locator('#busV14')).to_contain_text('CANoe log analysis')
     expect(home.locator('#busV15')).to_contain_text('Independent fault analysis workbench')
     # At phone width, stack both links; neither can be clipped.
@@ -163,12 +175,14 @@ with tempfile.TemporaryDirectory() as td,sync_playwright() as pw:
     assert c['y']>=a['y']+a['height'] and a['x']>=0 and c['x']+c['width']<=390
     home.set_viewport_size({'width':1440,'height':1000})
     home.locator('#busV15').click()
-    expect(home).to_have_url(re.compile(r'/bus-diagnostics\.html$'))
+    expect(home).to_have_url(url+'/bus-diagnostics.html?lang=en')
+    expect(home.locator('html')).to_have_attribute('lang','en')
+    expect(home.locator('a.back')).to_have_attribute('href','index.html?tool=canoe&lang=en#bench')
     idle(home)
     home.go_back(wait_until='networkidle')
-    if home.get_by_role('button',name='日本語',exact=True).count():home.get_by_role('button',name='日本語',exact=True).click()
-    if home.get_by_role('button',name='English',exact=True).count():home.get_by_role('button',name='English',exact=True).click()
-    print('PASS toolbox-only large V14/V15 entries, original hero structure, three languages, desktop/mobile layout and both navigation paths')
+    expect(home.locator('html')).to_have_attribute('lang','en')
+    expect(home.locator('#bench [data-tool="canoe"]')).to_have_attribute('aria-pressed','true')
+    print('PASS toolbox cards and localized directory shortcuts for V14/V15, original hero structure, three languages, desktop/mobile layout and both navigation paths')
     with home.expect_download() as d:home.get_by_role('button',name='Download offline site',exact=True).click()
     siteZip=tmp/'site.zip';d.value.save_as(siteZip);site=tmp/'site'
     with zipfile.ZipFile(siteZip) as z:
