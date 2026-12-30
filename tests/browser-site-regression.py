@@ -328,7 +328,20 @@ def offline_navigation_and_search(page, url, tmp):
         expect(page.locator("#weekly details")).to_have_count(len(rows))
         expect(page.locator("#weekly details").first.locator("summary")).to_contain_text(rows[0][lang][0])
         directory(page)
+        # Native fragment navigation can focus the old input before hashchange.
+        # field.js rebuilds #finder in its hashchange listener; navigation.js
+        # then focuses the replacement. On Windows, filling the old input
+        # before those listeners run can lose the query. Synchronize with
+        # the actual event after the site's listeners, not a sleep or retry.
+        page.evaluate("""() => {
+            window.__siteTestFinderRoute = null;
+            window.addEventListener('hashchange', () => {
+                window.__siteTestFinderRoute = location.hash;
+            }, {once: true});
+        }""")
         page.locator('#directory a[href="#finder"]').click()
+        page.wait_for_function("window.__siteTestFinderRoute === '#finder'")
+        hash_is(page, "#finder")
         expect(page.locator("#finder")).to_be_focused()
         search(page, "Bus Diagnostics V14", "tool:canoe")
         expect(page.locator('#bench [data-tool="canoe"]')).to_have_attribute("aria-pressed", "true")
